@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  ArrowDownToLine,
   ChevronLeft,
   ChevronRight,
   Palette,
@@ -19,11 +20,14 @@ interface CueColumnProps {
   column: BoardColumn;
   cues: CuePad[];
   voices: Record<string, VoiceSnapshot>;
+  autoNextEnabled: boolean;
+  queuedNextCueIds: Set<string>;
   editMode: boolean;
   isFirst: boolean;
   isLast: boolean;
   canDeleteColumn: boolean;
   onTriggerCue: (cueId: string) => void;
+  onToggleColumnAutoNext: (columnId: string) => void;
   onImportFiles: (columnId: string, files: FileList | File[]) => void;
   onEditColumn: (column: BoardColumn) => void;
   onMoveColumnLeft: (columnId: string) => void;
@@ -39,11 +43,14 @@ export const CueColumn: React.FC<CueColumnProps> = ({
   column,
   cues,
   voices,
+  autoNextEnabled,
+  queuedNextCueIds,
   editMode,
   isFirst,
   isLast,
   canDeleteColumn,
   onTriggerCue,
+  onToggleColumnAutoNext,
   onImportFiles,
   onEditColumn,
   onMoveColumnLeft,
@@ -112,7 +119,7 @@ export const CueColumn: React.FC<CueColumnProps> = ({
           style={{ backgroundColor: theme.swatch }}
           aria-hidden="true"
         />
-        <div className="flex items-center justify-between gap-2 px-3 py-2 min-h-[42px]">
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 min-h-[48px]">
           <h2 className="font-bold text-sm text-zinc-100 truncate">
             {column.title}{' '}
             <span className="font-mono-tabular font-semibold text-zinc-400">
@@ -120,15 +127,30 @@ export const CueColumn: React.FC<CueColumnProps> = ({
             </span>
           </h2>
 
-          {editMode && (
+          {editMode ? (
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               aria-label={`Add audio to ${column.title}`}
-              className="min-h-[36px] px-2.5 rounded bg-white/10 active:bg-white/20 text-xs font-semibold text-zinc-100 flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-2.5 rounded bg-white/10 active:bg-white/20 text-xs font-semibold text-zinc-100 flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Audio</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onToggleColumnAutoNext(column.id)}
+              aria-pressed={autoNextEnabled}
+              aria-label={`Toggle Auto-Next for ${column.title}`}
+              className={`min-h-[38px] px-2 rounded border text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                autoNextEnabled
+                  ? 'bg-emerald-600/90 border-emerald-300/60 text-white'
+                  : 'bg-[#1c212e] border-white/10 text-zinc-400'
+              }`}
+            >
+              <ArrowDownToLine className="w-3.5 h-3.5 shrink-0" />
+              <span>Auto</span>
             </button>
           )}
         </div>
@@ -183,6 +205,7 @@ export const CueColumn: React.FC<CueColumnProps> = ({
             cue={cue}
             theme={theme}
             voice={voices[cue.id]}
+            isQueuedNext={queuedNextCueIds.has(cue.id)}
             editMode={editMode}
             isFirst={idx === 0}
             isLast={idx === cues.length - 1}

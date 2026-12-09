@@ -8,6 +8,7 @@ import { CueColumn } from './components/CueColumn';
 import { CueEditModal } from './components/CueEditModal';
 import { MasterTransportBar } from './components/MasterTransportBar';
 import { SettingsModal } from './components/SettingsModal';
+import { UpdatePrompt } from './components/UpdatePrompt';
 import { useShowHardwareGuards } from './hooks/useShowHardwareGuards';
 import {
   clearAllShowData,
@@ -67,8 +68,41 @@ export default function App() {
   >(null);
 
   const [snapshot, setSnapshot] = useState<PlaybackSnapshot>(EMPTY_SNAPSHOT);
+  const [autoNext, setAutoNext] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('jingledeck_autoNext') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [columnAutoNext, setColumnAutoNext] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = window.localStorage.getItem('jingledeck_columnAutoNext');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  const configRef = useRef(config);
+  const autoNextRef = useRef(autoNext);
+  const columnAutoNextRef = useRef(columnAutoNext);
+
+  useEffect(() => {
+    configRef.current = config;
+  }, [config]);
+
+  useEffect(() => {
+    autoNextRef.current = autoNext;
+  }, [autoNext]);
+
+  useEffect(() => {
+    columnAutoNextRef.current = columnAutoNext;
+  }, [columnAutoNext]);
 
   const showToast = useCallback((text: string, tone: 'neutral' | 'error' = 'neutral') => {
     if (toastTimerRef.current !== null) {
@@ -122,11 +156,42 @@ export default function App() {
 
   // Subscribe to audio engine completion & state transitions
   useEffect(() => {
-    const unsubFinish = audioEngine.subscribeCueFinished((cueId) => {
+    const unsubFinish = audioEngine.subscribeCueFinished((cueId, completedNormally) => {
       persistConfig((prev) => ({
         ...prev,
         cues: prev.cues.map((c) => (c.id === cueId ? { ...c, played: true } : c)),
       }));
+
+      // Only auto-advance when the track finished naturally at the end of its audio buffer
+      if (!completedNormally) return;
+
+      const currentConfig = configRef.current;
+      const finishedCue = currentConfig.cues.find((c) => c.id === cueId);
+      if (!finishedCue) return;
+
+      const colOverride = columnAutoNextRef.current[finishedCue.columnId];
+      const isColAutoNext = colOverride !== undefined ? colOverride : autoNextRef.current;
+      if (!isColAutoNext) return;
+
+      const colCues = currentConfig.cues.filter(
+        (c) => c.columnId === finishedCue.columnId
+      );
+      const currentIdx = colCues.findIndex((c) => c.id === cueId);
+      if (currentIdx < 0) return;
+
+      // Locate next loaded (non-empty) pad directly below in the same column without wrapping
+      const nextCue = colCues
+        .slice(currentIdx + 1)
+        .find((c) => c.duration > 0 && c.size > 0);
+      if (!nextCue) return;
+
+      void audioEngine
+        .triggerCue(
+          nextCue.id,
+          currentConfig.playbackMode,
+          currentConfig.secondTouchAction
+        )
+        .catch(() => {});
     });
 
     const unsubState = audioEngine.subscribeStateChange(() => {
@@ -179,6 +244,67 @@ export default function App() {
     }
     return grouped;
   }, [config.columns, config.cues]);
+
+  const isColumnAutoNextEnabled = useCallback(
+    (columnId: string): boolean => {
+      const override = columnAutoNext[columnId];
+      return override !== undefined ? override : autoNext;
+    },
+    [autoNext, columnAutoNext]
+  );
+
+  const handleToggleGlobalAutoNext = useCallback(() => {
+    setAutoNext((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('jingledeck_autoNext', String(next));
+        window.localStorage.setItem('jingledeck_columnAutoNext', '{}');
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+    setColumnAutoNext({});
+  }, []);
+
+  const handleToggleColumnAutoNext = useCallback(
+    (columnId: string) => {
+      setColumnAutoNext((prev) => {
+        const currentEffective = prev[columnId] !== undefined ? prev[columnId] : autoNext;
+        const nextMap = { ...prev, [columnId]: !currentEffective };
+        try {
+          window.localStorage.setItem(
+            'jingledeck_columnAutoNext',
+            JSON.stringify(nextMap)
+          );
+        } catch {
+          // Ignore storage write errors
+        }
+        return nextMap;
+      });
+    },
+    [autoNext]
+  );
+
+  const queuedNextCueIds = useMemo(() => {
+    const queued = new Set<string>();
+    for (const col of config.columns) {
+      if (!isColumnAutoNextEnabled(col.id)) continue;
+      const colCues = cuesByColumn[col.id] ?? [];
+      for (let i = 0; i < colCues.length; i++) {
+        const voice = snapshot.voices[colCues[i].id];
+        if (voice && voice.state === 'playing') {
+          const nextCue = colCues
+            .slice(i + 1)
+            .find((c) => c.duration > 0 && c.size > 0);
+          if (nextCue && !snapshot.voices[nextCue.id]) {
+            queued.add(nextCue.id);
+          }
+        }
+      }
+    }
+    return queued;
+  }, [config.columns, cuesByColumn, snapshot.voices, isColumnAutoNextEnabled]);
 
   const primaryCueTitle = snapshot.primaryCueId
     ? (cueById.get(snapshot.primaryCueId)?.title ?? null)
@@ -543,12 +669,14 @@ export default function App() {
         snapshot={snapshot}
         primaryCueTitle={primaryCueTitle}
         playbackMode={config.playbackMode}
+        autoNext={autoNext}
         masterVolume={config.masterVolume}
         editMode={editMode}
         onStopAll={handleStopAll}
         onFadeOutAll={handleFadeOutAll}
         onTogglePauseResume={handleTogglePauseResume}
         onChangePlaybackMode={handleChangePlaybackMode}
+        onToggleAutoNext={handleToggleGlobalAutoNext}
         onChangeMasterVolume={handleChangeMasterVolume}
         onToggleEditMode={() => setEditMode((prev) => !prev)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -621,11 +749,14 @@ export default function App() {
             column={column}
             cues={cuesByColumn[column.id] ?? []}
             voices={snapshot.voices}
+            autoNextEnabled={isColumnAutoNextEnabled(column.id)}
+            queuedNextCueIds={queuedNextCueIds}
             editMode={editMode}
             isFirst={index === 0}
             isLast={index === config.columns.length - 1}
             canDeleteColumn={config.columns.length > 1}
             onTriggerCue={handleTriggerCue}
+            onToggleColumnAutoNext={handleToggleColumnAutoNext}
             onImportFiles={handleImportFiles}
             onEditColumn={(col) => setColumnModal({ mode: 'edit', column: col })}
             onMoveColumnLeft={(id) => handleMoveColumn(id, -1)}
@@ -705,6 +836,8 @@ export default function App() {
           {toast.text}
         </div>
       )}
+
+      <UpdatePrompt />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowDownToLine,
   OctagonX,
   Pause,
   Play,
@@ -18,12 +19,14 @@ interface MasterTransportBarProps {
   snapshot: PlaybackSnapshot;
   primaryCueTitle: string | null;
   playbackMode: PlaybackMode;
+  autoNext: boolean;
   masterVolume: number;
   editMode: boolean;
   onStopAll: () => void;
   onFadeOutAll: () => void;
   onTogglePauseResume: () => void;
   onChangePlaybackMode: (mode: PlaybackMode) => void;
+  onToggleAutoNext: () => void;
   onChangeMasterVolume: (volume: number) => void;
   onToggleEditMode: () => void;
   onOpenSettings: () => void;
@@ -34,12 +37,14 @@ export const MasterTransportBar: React.FC<MasterTransportBarProps> = ({
   snapshot,
   primaryCueTitle,
   playbackMode,
+  autoNext,
   masterVolume,
   editMode,
   onStopAll,
   onFadeOutAll,
   onTogglePauseResume,
   onChangePlaybackMode,
+  onToggleAutoNext,
   onChangeMasterVolume,
   onToggleEditMode,
   onOpenSettings,
@@ -210,6 +215,21 @@ export const MasterTransportBar: React.FC<MasterTransportBarProps> = ({
               Multi
             </button>
           </div>
+
+          {/* AUTO-NEXT Global Toggle */}
+          <button
+            type="button"
+            onClick={onToggleAutoNext}
+            aria-pressed={autoNext}
+            className={`min-h-[48px] px-3.5 rounded-md border font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
+              autoNext
+                ? 'bg-emerald-600 border-emerald-300/60 text-white shadow-sm'
+                : 'bg-[#252a38] border-white/10 text-zinc-300'
+            }`}
+          >
+            <ArrowDownToLine className="w-4 h-4 shrink-0" />
+            <span>Auto-Next: {autoNext ? 'ON' : 'OFF'}</span>
+          </button>
         </div>
 
         {/* Right: Master Volume, Edit Mode Toggle & Settings */}

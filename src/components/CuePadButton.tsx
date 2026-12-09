@@ -7,6 +7,7 @@ interface CuePadButtonProps {
   cue: CuePad;
   theme: ColumnTheme;
   voice?: VoiceSnapshot;
+  isQueuedNext?: boolean;
   editMode: boolean;
   isFirst: boolean;
   isLast: boolean;
@@ -21,6 +22,7 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
   cue,
   theme,
   voice,
+  isQueuedNext = false,
   editMode,
   isFirst,
   isLast,
@@ -119,7 +121,11 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
       }`}
       style={{
         backgroundColor,
-        boxShadow: isActive ? `inset 0 0 0 2px ${theme.activeRing}` : undefined,
+        boxShadow: isActive
+          ? `inset 0 0 0 2px ${theme.activeRing}`
+          : isQueuedNext
+            ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.55)'
+            : undefined,
       }}
     >
       {/* Subtle Top Bevel Highlight */}
@@ -144,9 +150,20 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
         </>
       )}
 
-      {/* Track Title (Bold, Top-Left) */}
-      <span className="relative z-10 font-bold text-[15px] sm:text-base leading-snug tracking-[0.005em] line-clamp-2 pad-text-shadow">
-        {cue.title}
+      {/* Top Row: Track Title (Bold, Top-Left) + Queued NEXT Indicator */}
+      <span className="relative z-10 flex items-start justify-between gap-2 w-full">
+        <span className="font-bold text-[15px] sm:text-base leading-snug tracking-[0.005em] line-clamp-2 pad-text-shadow">
+          {cue.title}
+        </span>
+
+        {isQueuedNext && !isActive && (
+          <span
+            aria-label="Queued next track"
+            className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded bg-black/45 border border-white/35 text-[10px] font-bold tracking-wider text-white whitespace-nowrap leading-none"
+          >
+            NEXT ↓
+          </span>
+        )}
       </span>
 
       {/* Bottom Metadata Row: Status (bottom-left) + Elapsed/Total (bottom-right) */}
