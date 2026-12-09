@@ -628,7 +628,7 @@ export default function App() {
   );
 
   return (
-    <div className="flex flex-col h-dvh w-screen overflow-hidden bg-[#0a0c10] text-zinc-100">
+    <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#0a0c10] text-zinc-100">
       {/* Top Master Transport Bar */}
       <MasterTransportBar
         showName={config.showName}
@@ -706,7 +706,7 @@ export default function App() {
       )}
 
       {/* Multi-Column Tactile Cue Grid */}
-      <main className="flex-1 flex overflow-x-auto overflow-y-hidden cartwall-scroll bg-[#0a0c10]">
+      <main className="flex-1 min-h-0 flex overflow-x-auto overflow-y-hidden cartwall-scroll bg-[#0a0c10]">
         {config.columns.map((column, index) => (
           <CueColumn
             key={column.id}

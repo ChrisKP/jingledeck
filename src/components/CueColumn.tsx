@@ -100,7 +100,7 @@ export const CueColumn: React.FC<CueColumnProps> = ({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       aria-label={`${column.title} cue column`}
-      className="relative flex flex-col flex-1 min-w-[210px] sm:min-w-[224px] h-full bg-[#0f1219] border-r-2 border-[#0a0c10] last:border-r-0"
+      className="relative flex flex-col flex-1 min-h-0 min-w-[210px] sm:min-w-[224px] h-full bg-[#0f1219] border-r-2 border-[#0a0c10] last:border-r-0"
     >
       {/* Hidden Multi-File Picker for this Column */}
       <input
@@ -198,7 +198,7 @@ export const CueColumn: React.FC<CueColumnProps> = ({
       </div>
 
       {/* Scrollable Stacked Cue Pads */}
-      <div className="flex-1 overflow-y-auto cartwall-scroll">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain cartwall-scroll pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
         {cues.map((cue, idx) => (
           <CuePadButton
             key={cue.id}
