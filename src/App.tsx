@@ -68,13 +68,6 @@ export default function App() {
   >(null);
 
   const [snapshot, setSnapshot] = useState<PlaybackSnapshot>(EMPTY_SNAPSHOT);
-  const [autoNext, setAutoNext] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('jingledeck_autoNext') === 'true';
-    } catch {
-      return false;
-    }
-  });
   const [columnAutoNext, setColumnAutoNext] = useState<Record<string, boolean>>(() => {
     try {
       const raw = window.localStorage.getItem('jingledeck_columnAutoNext');
@@ -89,16 +82,11 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   const configRef = useRef(config);
-  const autoNextRef = useRef(autoNext);
   const columnAutoNextRef = useRef(columnAutoNext);
 
   useEffect(() => {
     configRef.current = config;
   }, [config]);
-
-  useEffect(() => {
-    autoNextRef.current = autoNext;
-  }, [autoNext]);
 
   useEffect(() => {
     columnAutoNextRef.current = columnAutoNext;
@@ -169,8 +157,7 @@ export default function App() {
       const finishedCue = currentConfig.cues.find((c) => c.id === cueId);
       if (!finishedCue) return;
 
-      const colOverride = columnAutoNextRef.current[finishedCue.columnId];
-      const isColAutoNext = colOverride !== undefined ? colOverride : autoNextRef.current;
+      const isColAutoNext = Boolean(columnAutoNextRef.current[finishedCue.columnId]);
       if (!isColAutoNext) return;
 
       const colCues = currentConfig.cues.filter(
@@ -246,45 +233,24 @@ export default function App() {
   }, [config.columns, config.cues]);
 
   const isColumnAutoNextEnabled = useCallback(
-    (columnId: string): boolean => {
-      const override = columnAutoNext[columnId];
-      return override !== undefined ? override : autoNext;
-    },
-    [autoNext, columnAutoNext]
+    (columnId: string): boolean => Boolean(columnAutoNext[columnId]),
+    [columnAutoNext]
   );
 
-  const handleToggleGlobalAutoNext = useCallback(() => {
-    setAutoNext((prev) => {
-      const next = !prev;
+  const handleToggleColumnAutoNext = useCallback((columnId: string) => {
+    setColumnAutoNext((prev) => {
+      const nextMap = { ...prev, [columnId]: !prev[columnId] };
       try {
-        window.localStorage.setItem('jingledeck_autoNext', String(next));
-        window.localStorage.setItem('jingledeck_columnAutoNext', '{}');
+        window.localStorage.setItem(
+          'jingledeck_columnAutoNext',
+          JSON.stringify(nextMap)
+        );
       } catch {
         // Ignore storage write errors
       }
-      return next;
+      return nextMap;
     });
-    setColumnAutoNext({});
   }, []);
-
-  const handleToggleColumnAutoNext = useCallback(
-    (columnId: string) => {
-      setColumnAutoNext((prev) => {
-        const currentEffective = prev[columnId] !== undefined ? prev[columnId] : autoNext;
-        const nextMap = { ...prev, [columnId]: !currentEffective };
-        try {
-          window.localStorage.setItem(
-            'jingledeck_columnAutoNext',
-            JSON.stringify(nextMap)
-          );
-        } catch {
-          // Ignore storage write errors
-        }
-        return nextMap;
-      });
-    },
-    [autoNext]
-  );
 
   const queuedNextCueIds = useMemo(() => {
     const queued = new Set<string>();
@@ -669,14 +635,12 @@ export default function App() {
         snapshot={snapshot}
         primaryCueTitle={primaryCueTitle}
         playbackMode={config.playbackMode}
-        autoNext={autoNext}
         masterVolume={config.masterVolume}
         editMode={editMode}
         onStopAll={handleStopAll}
         onFadeOutAll={handleFadeOutAll}
         onTogglePauseResume={handleTogglePauseResume}
         onChangePlaybackMode={handleChangePlaybackMode}
-        onToggleAutoNext={handleToggleGlobalAutoNext}
         onChangeMasterVolume={handleChangeMasterVolume}
         onToggleEditMode={() => setEditMode((prev) => !prev)}
         onOpenSettings={() => setSettingsOpen(true)}
