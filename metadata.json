@@ -1,0 +1,6 @@
+{
+  "name": "StageDeck Cartwall",
+  "description": "Responsive dark-mode live show cartwall and offline Web Audio soundboard optimized for landscape tablets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
