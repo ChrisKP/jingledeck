@@ -190,13 +190,40 @@ export async function importShowFromPayload(rawJson: string): Promise<ShowConfig
   }
 
   const defaults = createDefaultShowConfig();
+  const sanitizedCues = parsed.config.cues.map((cue) => {
+    const duration =
+      typeof cue.duration === 'number' && Number.isFinite(cue.duration) && cue.duration >= 0
+        ? cue.duration
+        : 0;
+    const volume =
+      typeof cue.volume === 'number' && Number.isFinite(cue.volume)
+        ? Math.min(1.5, Math.max(0, cue.volume))
+        : 1.0;
+    const startTime =
+      typeof cue.startTime === 'number' && Number.isFinite(cue.startTime) && cue.startTime >= 0
+        ? Math.min(duration, cue.startTime)
+        : 0;
+    const endTime =
+      typeof cue.endTime === 'number' && Number.isFinite(cue.endTime) && cue.endTime > startTime
+        ? Math.min(duration > 0 ? duration : cue.endTime, cue.endTime)
+        : duration;
+
+    return {
+      ...cue,
+      duration,
+      volume,
+      startTime,
+      endTime,
+    };
+  });
+
   const sanitizedConfig: ShowConfig = {
     showName:
       typeof parsed.config.showName === 'string' && parsed.config.showName.trim()
         ? parsed.config.showName.trim()
         : defaults.showName,
     columns: parsed.config.columns,
-    cues: parsed.config.cues,
+    cues: sanitizedCues,
     playbackMode: parsed.config.playbackMode === 'multi' ? 'multi' : 'single',
     secondTouchAction:
       parsed.config.secondTouchAction === 'stop' ||

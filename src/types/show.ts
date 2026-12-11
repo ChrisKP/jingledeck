@@ -113,6 +113,61 @@ export interface CuePad {
   size: number;
   played: boolean;
   createdAt: number;
+  /** Per-pad volume gain multiplier from 0.0 (0%) to 1.5 (150%), default 1.0 */
+  volume?: number;
+  /** Trim start offset in seconds (0 <= startTime < endTime <= duration) */
+  startTime?: number;
+  /** Trim end offset in seconds (defaults to full audio duration) */
+  endTime?: number;
+}
+
+export interface CuePlaybackParams {
+  volume: number;
+  startTime: number;
+  endTime: number;
+  trimmedDuration: number;
+}
+
+export const MIN_TRIM_GAP_SECONDS = 0.05;
+
+export function getCuePlaybackParams(
+  cue: Pick<CuePad, 'duration' | 'volume' | 'startTime' | 'endTime'>,
+  bufferDuration?: number
+): CuePlaybackParams {
+  const totalDuration =
+    bufferDuration && Number.isFinite(bufferDuration) && bufferDuration > 0
+      ? bufferDuration
+      : Math.max(0, Number.isFinite(cue.duration) ? cue.duration : 0);
+
+  const volume =
+    typeof cue.volume === 'number' && Number.isFinite(cue.volume)
+      ? Math.min(1.5, Math.max(0, cue.volume))
+      : 1.0;
+
+  if (totalDuration <= 0) {
+    return { volume, startTime: 0, endTime: 0, trimmedDuration: 0 };
+  }
+
+  const maxStart = Math.max(0, totalDuration - MIN_TRIM_GAP_SECONDS);
+  const startTime =
+    typeof cue.startTime === 'number' && Number.isFinite(cue.startTime)
+      ? Math.min(maxStart, Math.max(0, cue.startTime))
+      : 0;
+
+  const rawEnd =
+    typeof cue.endTime === 'number' && Number.isFinite(cue.endTime) && cue.endTime > 0
+      ? cue.endTime
+      : totalDuration;
+
+  const minEnd = Math.min(totalDuration, startTime + MIN_TRIM_GAP_SECONDS);
+  const endTime = Math.min(totalDuration, Math.max(minEnd, rawEnd));
+
+  return {
+    volume,
+    startTime,
+    endTime,
+    trimmedDuration: Math.max(0.01, endTime - startTime),
+  };
 }
 
 export interface BoardColumn {

@@ -1,5 +1,6 @@
 import { getAllAudioFiles, getAudioFile } from '../storage/ShowDatabase';
 import {
+  MIN_TRIM_GAP_SECONDS,
   PlaybackMode,
   PlaybackSnapshot,
   SecondTouchAction,
@@ -7,20 +8,43 @@ import {
   VoiceState,
 } from '../types/show';
 
+export interface CuePlaybackOptions {
+  volume?: number;
+  startTime?: number;
+  endTime?: number;
+}
+
 interface InternalVoice {
   cueId: string;
   buffer: AudioBuffer;
   source: AudioBufferSourceNode | null;
   gainNode: GainNode;
   state: VoiceState;
+  /** Per-pad gain multiplier (0.0 to 1.5) */
+  volume: number;
+  /** Trim start in seconds within buffer */
+  trimStart: number;
+  /** Trim end in seconds within buffer */
+  trimEnd: number;
+  /** Trimmed playback duration (trimEnd - trimStart) */
+  trimmedDuration: number;
   /** AudioContext time when current play segment started */
   contextStartTime: number;
-  /** Track offset in seconds where current play segment started (or paused position) */
+  /** Elapsed offset in seconds relative to trimStart (0 to trimmedDuration) */
   offsetSeconds: number;
   /** Monotonic sequence counter for determining the primary elapsed timer cue */
   startedOrder: number;
   /** Timeout handle for stopping after a fade-out */
   fadeTimer: number | null;
+}
+
+interface PreviewVoice {
+  source: AudioBufferSourceNode;
+  gainNode: GainNode;
+  contextStartTime: number;
+  trimStart: number;
+  trimEnd: number;
+  onEnded: () => void;
 }
 
 type CueFinishedListener = (cueId: string, completedNormally: boolean) => void;
@@ -38,6 +62,7 @@ export class CartwallAudioEngine {
   private keepAliveTimer: number | null = null;
   private masterVolume = 0.9;
   private voices = new Map<string, InternalVoice>();
+  private previewVoice: PreviewVoice | null = null;
   private decodedCache = new Map<string, AudioBuffer>();
   private decodeInFlight = new Map<string, Promise<AudioBuffer | null>>();
   private orderCounter = 0;
@@ -86,7 +111,7 @@ export class CartwallAudioEngine {
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume().catch(() => {});
       }
-      if (this.voices.size === 0) {
+      if (this.voices.size === 0 && !this.previewVoice) {
         this.playSilentSample(this.ctx);
       }
     }, KEEP_ALIVE_INTERVAL_MS);
@@ -102,7 +127,7 @@ export class CartwallAudioEngine {
     if (wasSuspended) {
       void ctx.resume().catch(() => {});
     }
-    if (wasSuspended || this.voices.size === 0) {
+    if (wasSuspended || (this.voices.size === 0 && !this.previewVoice)) {
       this.playSilentSample(ctx);
     }
   }
@@ -203,7 +228,6 @@ export class CartwallAudioEngine {
       const filesToDecode = allStored.filter((file) => neededSet.has(file.id));
       if (filesToDecode.length === 0) return;
 
-      // Decode in small batches of 2 to keep UI responsive while warming the entire board
       const concurrency = 2;
       let cursor = 0;
 
@@ -249,13 +273,109 @@ export class CartwallAudioEngine {
   }
 
   /**
+   * Dedicated modal preview playback for trimmed slice & live per-pad volume testing.
+   */
+  public startPreview(
+    buffer: AudioBuffer,
+    startTime: number,
+    endTime: number,
+    volume: number,
+    onEnded: () => void
+  ): void {
+    this.stopPreview();
+    const ctx = this.ensureContext();
+    if (!this.masterGain) return;
+
+    const safeStart = Math.min(
+      Math.max(0, startTime),
+      Math.max(0, buffer.duration - MIN_TRIM_GAP_SECONDS)
+    );
+    const safeEnd = Math.min(
+      buffer.duration,
+      Math.max(Math.min(buffer.duration, safeStart + MIN_TRIM_GAP_SECONDS), endTime)
+    );
+    const sliceDuration = Math.max(0.01, safeEnd - safeStart);
+    const safeVol = Math.min(1.5, Math.max(0, volume));
+
+    const gainNode = ctx.createGain();
+    const now = ctx.currentTime;
+    gainNode.gain.setValueAtTime(safeVol, now);
+    gainNode.connect(this.masterGain);
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(gainNode);
+
+    const preview: PreviewVoice = {
+      source,
+      gainNode,
+      contextStartTime: now,
+      trimStart: safeStart,
+      trimEnd: safeEnd,
+      onEnded,
+    };
+
+    source.onended = () => {
+      if (this.previewVoice === preview) {
+        this.previewVoice = null;
+        try {
+          source.disconnect();
+          gainNode.disconnect();
+        } catch {
+          // Ignore
+        }
+        onEnded();
+      }
+    };
+
+    this.previewVoice = preview;
+    source.start(0, safeStart, sliceDuration);
+  }
+
+  public updatePreviewVolume(volume: number): void {
+    if (!this.previewVoice || !this.ctx) return;
+    const safeVol = Math.min(1.5, Math.max(0, volume));
+    const now = this.ctx.currentTime;
+    this.previewVoice.gainNode.gain.cancelScheduledValues(now);
+    this.previewVoice.gainNode.gain.setTargetAtTime(safeVol, now, 0.015);
+  }
+
+  public getPreviewPosition(): number | null {
+    if (!this.previewVoice || !this.ctx) return null;
+    const elapsed = Math.max(0, this.ctx.currentTime - this.previewVoice.contextStartTime);
+    return Math.min(this.previewVoice.trimEnd, this.previewVoice.trimStart + elapsed);
+  }
+
+  public stopPreview(): void {
+    const preview = this.previewVoice;
+    if (!preview) return;
+    this.previewVoice = null;
+    preview.source.onended = null;
+    try {
+      if (this.ctx) {
+        const now = this.ctx.currentTime;
+        const currentGain = Math.max(preview.gainNode.gain.value, 0.0001);
+        preview.gainNode.gain.cancelScheduledValues(now);
+        preview.gainNode.gain.setValueAtTime(currentGain, now);
+        preview.gainNode.gain.exponentialRampToValueAtTime(0.0001, now + ANTI_CLICK_SECONDS);
+        preview.source.stop(now + ANTI_CLICK_SECONDS + 0.005);
+      } else {
+        preview.source.stop();
+      }
+    } catch {
+      // Ignore already stopped
+    }
+  }
+
+  /**
    * Triggers cue playback synchronously when the AudioBuffer is already pre-decoded
    * in memory (zero-latency hot path), falling back to async IndexedDB decode only if uncached.
    */
   public triggerCue(
     cueId: string,
     mode: PlaybackMode,
-    secondTouch: SecondTouchAction
+    secondTouch: SecondTouchAction,
+    options?: CuePlaybackOptions
   ): boolean | Promise<boolean> {
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') {
@@ -281,7 +401,6 @@ export class CartwallAudioEngine {
 
       if (secondTouch === 'fade') {
         if (existing.state === 'fading') {
-          // Second tap while already fading hard-stops immediately
           this.stopVoiceInternal(cueId, ANTI_CLICK_SECONDS, true);
         } else {
           this.fadeOutVoiceInternal(cueId, 1.4);
@@ -290,7 +409,7 @@ export class CartwallAudioEngine {
         return true;
       }
 
-      // 'retrigger': restart from 0
+      // 'retrigger': restart from trimmed startTime
       this.stopVoiceInternal(cueId, ANTI_CLICK_SECONDS, false);
     }
 
@@ -305,7 +424,7 @@ export class CartwallAudioEngine {
     // Zero-latency synchronous path: pre-decoded AudioBuffer already in RAM
     const cachedBuffer = this.decodedCache.get(cueId);
     if (cachedBuffer) {
-      this.startNewVoice(cueId, cachedBuffer, 0);
+      this.startNewVoice(cueId, cachedBuffer, options);
       this.emitStateChange();
       return true;
     }
@@ -313,19 +432,58 @@ export class CartwallAudioEngine {
     // Fallback async path if pad is tapped before background pre-decode completes
     return this.preloadCue(cueId).then((buffer) => {
       if (!buffer) return false;
-      this.startNewVoice(cueId, buffer, 0);
+      this.startNewVoice(cueId, buffer, options);
       this.emitStateChange();
       return true;
     });
   }
 
-  private startNewVoice(cueId: string, buffer: AudioBuffer, offsetSeconds: number): void {
+  private resolveTrimWindow(
+    buffer: AudioBuffer,
+    options?: CuePlaybackOptions
+  ): { volume: number; trimStart: number; trimEnd: number; trimmedDuration: number } {
+    const total = buffer.duration;
+    const volume =
+      typeof options?.volume === 'number' && Number.isFinite(options.volume)
+        ? Math.min(1.5, Math.max(0, options.volume))
+        : 1.0;
+
+    const maxStart = Math.max(0, total - MIN_TRIM_GAP_SECONDS);
+    const trimStart =
+      typeof options?.startTime === 'number' && Number.isFinite(options.startTime)
+        ? Math.min(maxStart, Math.max(0, options.startTime))
+        : 0;
+
+    const rawEnd =
+      typeof options?.endTime === 'number' &&
+      Number.isFinite(options.endTime) &&
+      options.endTime > 0
+        ? options.endTime
+        : total;
+
+    const minEnd = Math.min(total, trimStart + MIN_TRIM_GAP_SECONDS);
+    const trimEnd = Math.min(total, Math.max(minEnd, rawEnd));
+    const trimmedDuration = Math.max(0.01, trimEnd - trimStart);
+
+    return { volume, trimStart, trimEnd, trimmedDuration };
+  }
+
+  private startNewVoice(
+    cueId: string,
+    buffer: AudioBuffer,
+    options?: CuePlaybackOptions
+  ): void {
     const ctx = this.ensureContext();
     if (!this.masterGain) return;
 
+    const { volume, trimStart, trimEnd, trimmedDuration } = this.resolveTrimWindow(
+      buffer,
+      options
+    );
+
     const gainNode = ctx.createGain();
     const now = ctx.currentTime;
-    gainNode.gain.setValueAtTime(1.0, now);
+    gainNode.gain.setValueAtTime(volume, now);
     gainNode.connect(this.masterGain);
 
     const source = ctx.createBufferSource();
@@ -338,8 +496,12 @@ export class CartwallAudioEngine {
       source,
       gainNode,
       state: 'playing',
+      volume,
+      trimStart,
+      trimEnd,
+      trimmedDuration,
       contextStartTime: now,
-      offsetSeconds,
+      offsetSeconds: 0,
       startedOrder: ++this.orderCounter,
       fadeTimer: null,
     };
@@ -356,12 +518,7 @@ export class CartwallAudioEngine {
     };
 
     this.voices.set(cueId, voice);
-    if (offsetSeconds <= 0) {
-      source.start(0);
-    } else {
-      const safeOffset = Math.min(offsetSeconds, Math.max(0, buffer.duration - 0.01));
-      source.start(0, safeOffset);
-    }
+    source.start(0, trimStart, trimmedDuration);
   }
 
   private resumeVoice(voice: InternalVoice): void {
@@ -370,8 +527,12 @@ export class CartwallAudioEngine {
 
     const now = ctx.currentTime;
     const gainNode = ctx.createGain();
-    gainNode.gain.setValueAtTime(0.001, now);
-    gainNode.gain.linearRampToValueAtTime(1.0, now + 0.008);
+    if (voice.volume > 0.001) {
+      gainNode.gain.setValueAtTime(0.001, now);
+      gainNode.gain.linearRampToValueAtTime(voice.volume, now + 0.008);
+    } else {
+      gainNode.gain.setValueAtTime(0, now);
+    }
     gainNode.connect(this.masterGain);
 
     const source = ctx.createBufferSource();
@@ -395,11 +556,12 @@ export class CartwallAudioEngine {
       }
     };
 
-    const safeOffset = Math.min(
+    const clampedOffset = Math.min(
       Math.max(0, voice.offsetSeconds),
-      Math.max(0, voice.buffer.duration - 0.01)
+      Math.max(0, voice.trimmedDuration - 0.01)
     );
-    source.start(0, safeOffset);
+    const remainingDuration = Math.max(0.01, voice.trimmedDuration - clampedOffset);
+    source.start(0, voice.trimStart + clampedOffset, remainingDuration);
   }
 
   private pauseVoice(voice: InternalVoice): void {
@@ -411,7 +573,7 @@ export class CartwallAudioEngine {
 
     const now = this.ctx.currentTime;
     const elapsed = this.computeVoiceElapsed(voice);
-    voice.offsetSeconds = Math.min(elapsed, voice.buffer.duration);
+    voice.offsetSeconds = Math.min(elapsed, voice.trimmedDuration);
     voice.state = 'paused';
 
     const oldSource = voice.source;
@@ -535,6 +697,7 @@ export class CartwallAudioEngine {
   }
 
   public stopAll(): void {
+    this.stopPreview();
     const ids = Array.from(this.voices.keys());
     for (const id of ids) {
       this.stopVoiceInternal(id, ANTI_CLICK_SECONDS, true);
@@ -584,7 +747,7 @@ export class CartwallAudioEngine {
       return voice.offsetSeconds;
     }
     const delta = Math.max(0, this.ctx.currentTime - voice.contextStartTime);
-    return Math.min(voice.buffer.duration, voice.offsetSeconds + delta);
+    return Math.min(voice.trimmedDuration, voice.offsetSeconds + delta);
   }
 
   public getPlaybackSnapshot(): PlaybackSnapshot {
@@ -595,7 +758,7 @@ export class CartwallAudioEngine {
     let primaryVoice: VoiceSnapshot | null = null;
 
     for (const [cueId, voice] of this.voices.entries()) {
-      const duration = voice.buffer.duration;
+      const duration = voice.trimmedDuration;
       const elapsed = this.computeVoiceElapsed(voice);
       const progress = duration > 0 ? Math.min(1, Math.max(0, elapsed / duration)) : 0;
 
@@ -616,7 +779,6 @@ export class CartwallAudioEngine {
       if (!primaryVoice) {
         primaryVoice = snap;
       } else {
-        // Prefer actively playing/fading over paused, then most recently triggered
         const currentIsLive = snap.state !== 'paused';
         const primaryIsLive = primaryVoice.state !== 'paused';
         if (

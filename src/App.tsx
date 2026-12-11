@@ -6,6 +6,7 @@ import { ColumnModal } from './components/ColumnModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { CueColumn } from './components/CueColumn';
 import { CueEditModal } from './components/CueEditModal';
+import { CueSettingsModal } from './components/CueSettingsModal';
 import { MasterTransportBar } from './components/MasterTransportBar';
 import { SettingsModal } from './components/SettingsModal';
 import { UpdatePrompt } from './components/UpdatePrompt';
@@ -30,6 +31,7 @@ import {
   ShowConfig,
   StoredAudioFile,
   createDefaultShowConfig,
+  getCuePlaybackParams,
 } from './types/show';
 import { cleanAudioTitle } from './utils/timeFormat';
 
@@ -63,6 +65,7 @@ export default function App() {
     { mode: 'create' } | { mode: 'edit'; column: BoardColumn } | null
   >(null);
   const [editingCue, setEditingCue] = useState<CuePad | null>(null);
+  const [settingsCue, setSettingsCue] = useState<CuePad | null>(null);
   const [pendingDelete, setPendingDelete] = useState<
     { type: 'column'; column: BoardColumn } | { type: 'cue'; cue: CuePad } | null
   >(null);
@@ -198,11 +201,17 @@ export default function App() {
         .find((c) => c.duration > 0 && c.size > 0);
       if (!nextCue) return;
 
+      const nextParams = getCuePlaybackParams(nextCue);
       void Promise.resolve(
         audioEngine.triggerCue(
           nextCue.id,
           currentConfig.playbackMode,
-          currentConfig.secondTouchAction
+          currentConfig.secondTouchAction,
+          {
+            volume: nextParams.volume,
+            startTime: nextParams.startTime,
+            endTime: nextParams.endTime,
+          }
         )
       ).catch(() => {});
     });
@@ -306,10 +315,19 @@ export default function App() {
   const handleTriggerCue = useCallback(
     (cueId: string) => {
       try {
+        const cue = cueById.get(cueId);
+        const params = cue ? getCuePlaybackParams(cue) : undefined;
         const result = audioEngine.triggerCue(
           cueId,
           config.playbackMode,
-          config.secondTouchAction
+          config.secondTouchAction,
+          params
+            ? {
+                volume: params.volume,
+                startTime: params.startTime,
+                endTime: params.endTime,
+              }
+            : undefined
         );
         if (result instanceof Promise) {
           void result
@@ -328,7 +346,7 @@ export default function App() {
         showToast('Unable to decode or play this audio file.', 'error');
       }
     },
-    [config.playbackMode, config.secondTouchAction, showToast]
+    [cueById, config.playbackMode, config.secondTouchAction, showToast]
   );
 
   const handleStopAll = useCallback(() => {
@@ -573,6 +591,18 @@ export default function App() {
     [persistConfig]
   );
 
+  const handleSaveCueSettings = useCallback(
+    (cueId: string, updates: { volume: number; startTime: number; endTime: number }) => {
+      persistConfig((prev) => ({
+        ...prev,
+        cues: prev.cues.map((c) => (c.id === cueId ? { ...c, ...updates } : c)),
+      }));
+      setSettingsCue(null);
+      showToast('Saved cue volume & trim settings.');
+    },
+    [persistConfig, showToast]
+  );
+
   // Settings & Backup Actions
   const handleExportShow = useCallback(async () => {
     setIsBusy(true);
@@ -690,7 +720,7 @@ export default function App() {
           <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-amber-200">
             <SlidersHorizontal className="w-4 h-4 text-amber-400 shrink-0" />
             <span>
-              Edit Mode active — reorder columns or cues, or drag audio files onto any column.
+              Edit Mode active — hold any pad for volume & trim settings, reorder items, or drop audio files onto any column.
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -764,6 +794,7 @@ export default function App() {
             onMoveColumnLeft={(id) => handleMoveColumn(id, -1)}
             onMoveColumnRight={(id) => handleMoveColumn(id, 1)}
             onDeleteColumn={(col) => setPendingDelete({ type: 'column', column: col })}
+            onOpenCueSettings={(cue) => setSettingsCue(cue)}
             onEditCue={(cue) => setEditingCue(cue)}
             onMoveCueUp={(id) => handleMoveCue(id, -1)}
             onMoveCueDown={(id) => handleMoveCue(id, 1)}
@@ -788,6 +819,14 @@ export default function App() {
           columns={config.columns}
           onSave={handleSaveCueEdit}
           onClose={() => setEditingCue(null)}
+        />
+      )}
+
+      {settingsCue && (
+        <CueSettingsModal
+          cue={settingsCue}
+          onSave={handleSaveCueSettings}
+          onClose={() => setSettingsCue(null)}
         />
       )}
 

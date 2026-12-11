@@ -33,6 +33,7 @@ interface CueColumnProps {
   onMoveColumnLeft: (columnId: string) => void;
   onMoveColumnRight: (columnId: string) => void;
   onDeleteColumn: (column: BoardColumn) => void;
+  onOpenCueSettings: (cue: CuePad) => void;
   onEditCue: (cue: CuePad) => void;
   onMoveCueUp: (cueId: string) => void;
   onMoveCueDown: (cueId: string) => void;
@@ -56,6 +57,7 @@ export const CueColumn: React.FC<CueColumnProps> = ({
   onMoveColumnLeft,
   onMoveColumnRight,
   onDeleteColumn,
+  onOpenCueSettings,
   onEditCue,
   onMoveCueUp,
   onMoveCueDown,
@@ -210,6 +212,7 @@ export const CueColumn: React.FC<CueColumnProps> = ({
             isFirst={idx === 0}
             isLast={idx === cues.length - 1}
             onTrigger={onTriggerCue}
+            onOpenSettings={onOpenCueSettings}
             onEdit={onEditCue}
             onMoveUp={onMoveCueUp}
             onMoveDown={onMoveCueDown}

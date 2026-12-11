@@ -13,6 +13,18 @@ export function formatPadDuration(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+export function formatPreciseDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return '00:00.000';
+  }
+  const totalMs = Math.round(seconds * 1000);
+  const ms = totalMs % 1000;
+  const totalSecs = Math.floor(totalMs / 1000);
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
 export function formatMasterElapsed(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) {
     return '00:00:00.0';

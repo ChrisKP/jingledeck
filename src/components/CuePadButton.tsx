@@ -1,6 +1,11 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ArrowDown, ArrowUp, Pencil, Trash2 } from 'lucide-react';
-import { ColumnTheme, CuePad, VoiceSnapshot } from '../types/show';
+import {
+  ColumnTheme,
+  CuePad,
+  VoiceSnapshot,
+  getCuePlaybackParams,
+} from '../types/show';
 import { formatPadDuration } from '../utils/timeFormat';
 
 interface CuePadButtonProps {
@@ -12,11 +17,15 @@ interface CuePadButtonProps {
   isFirst: boolean;
   isLast: boolean;
   onTrigger: (cueId: string) => void;
+  onOpenSettings: (cue: CuePad) => void;
   onEdit: (cue: CuePad) => void;
   onMoveUp: (cueId: string) => void;
   onMoveDown: (cueId: string) => void;
   onDelete: (cue: CuePad) => void;
 }
+
+const LONG_PRESS_MS = 450;
+const MOVE_CANCEL_PX = 10;
 
 export const CuePadButton: React.FC<CuePadButtonProps> = ({
   cue,
@@ -27,19 +36,48 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
   isFirst,
   isLast,
   onTrigger,
+  onOpenSettings,
   onEdit,
   onMoveUp,
   onMoveDown,
   onDelete,
 }) => {
+  const longPressTimerRef = useRef<number | null>(null);
+  const pointerOriginRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    pointerOriginRef.current = null;
+  };
+
+  // Guarantee no lingering long-press timer when leaving Edit Mode or unmounting
+  useEffect(() => {
+    if (!editMode) {
+      clearLongPress();
+    }
+    return () => {
+      clearLongPress();
+    };
+  }, [editMode]);
+
+  const playbackParams = getCuePlaybackParams(cue);
   const isPlaying = voice?.state === 'playing';
   const isPaused = voice?.state === 'paused';
   const isFading = voice?.state === 'fading';
   const isActive = Boolean(voice);
 
   const elapsed = voice ? voice.elapsed : 0;
-  const total = voice ? voice.duration : cue.duration;
+  const total = voice ? voice.duration : playbackParams.trimmedDuration;
   const progress = voice ? voice.progress : 0;
+
+  const isTrimmed =
+    playbackParams.startTime > 0.005 ||
+    (cue.duration > 0 && cue.duration - playbackParams.endTime > 0.005);
+  const volumePercent = Math.round(playbackParams.volume * 100);
+  const hasCustomVolume = volumePercent !== 100;
 
   let statusLabel = cue.played ? 'Played' : 'Ready';
   if (isPlaying) statusLabel = 'Playing';
@@ -52,10 +90,58 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
       ? theme.padPlayedBg
       : theme.padBg;
 
+  // EDIT MODE: Long-press (450ms hold, <=10px movement) opens Cue Settings modal
   if (editMode) {
+    const handleEditPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!e.isPrimary) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      // Do not intercept quick taps on the explicit action buttons
+      if ((e.target as HTMLElement).closest('button')) return;
+
+      clearLongPress();
+      pointerOriginRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        pointerId: e.pointerId,
+      };
+      longPressTimerRef.current = window.setTimeout(() => {
+        clearLongPress();
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          try {
+            navigator.vibrate(16);
+          } catch {
+            // Ignore vibration restrictions
+          }
+        }
+        onOpenSettings(cue);
+      }, LONG_PRESS_MS);
+    };
+
+    const handleEditPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+      const origin = pointerOriginRef.current;
+      if (!origin || origin.pointerId !== e.pointerId) return;
+      const dx = e.clientX - origin.x;
+      const dy = e.clientY - origin.y;
+      if (Math.hypot(dx, dy) > MOVE_CANCEL_PX) {
+        clearLongPress();
+      }
+    };
+
+    const handleEditPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+      const origin = pointerOriginRef.current;
+      if (origin && origin.pointerId === e.pointerId) {
+        clearLongPress();
+      }
+    };
+
     return (
       <div
-        className="relative flex flex-col justify-between p-2.5 border-b-2 border-[#0a0c10] text-white"
+        onPointerDown={handleEditPointerDown}
+        onPointerMove={handleEditPointerMove}
+        onPointerUp={handleEditPointerEnd}
+        onPointerCancel={handleEditPointerEnd}
+        onContextMenu={(e) => e.preventDefault()}
+        className="relative flex flex-col justify-between p-2.5 border-b-2 border-[#0a0c10] text-white select-none touch-manipulation"
         style={{ backgroundColor }}
       >
         <div className="flex items-start justify-between gap-2 mb-2">
@@ -63,10 +149,22 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
             <div className="font-bold text-[15px] leading-snug line-clamp-2 pad-text-shadow">
               {cue.title}
             </div>
-            <div className="mt-1 flex items-center gap-2 text-xs text-white/80 font-mono-tabular">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-white/85 font-mono-tabular">
               <span>{formatPadDuration(total)}</span>
+              {hasCustomVolume && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{volumePercent}%</span>
+                </>
+              )}
+              {isTrimmed && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Trimmed</span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
-              <span className="truncate">{statusLabel}</span>
+              <span className="text-white/70 font-sans">Hold for audio settings</span>
             </div>
           </div>
         </div>
@@ -112,6 +210,7 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
     );
   }
 
+  // LIVE MODE: Zero long-press timers — instant trigger on pointerdown
   return (
     <button
       type="button"
