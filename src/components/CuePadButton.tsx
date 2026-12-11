@@ -47,6 +47,12 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
 }) => {
   const longPressTimerRef = useRef<number | null>(null);
   const pointerOriginRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const liveTapRef = useRef<{
+    startX: number;
+    startY: number;
+    pointerId: number;
+    moved: boolean;
+  } | null>(null);
 
   const clearLongPress = () => {
     if (longPressTimerRef.current !== null) {
@@ -56,13 +62,16 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
     pointerOriginRef.current = null;
   };
 
-  // Guarantee no lingering long-press timer when leaving Edit Mode or unmounting
+  // Guarantee no lingering timers or pointer tracking state across mode switches or unmounts
   useEffect(() => {
     if (!editMode) {
       clearLongPress();
+    } else {
+      liveTapRef.current = null;
     }
     return () => {
       clearLongPress();
+      liveTapRef.current = null;
     };
   }, [editMode]);
 
@@ -154,7 +163,7 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
         onPointerUp={handleEditPointerEnd}
         onPointerCancel={handleEditPointerEnd}
         onContextMenu={handleContextMenu}
-        className={`no-touch-callout relative flex flex-col justify-between p-2.5 text-white select-none touch-manipulation overflow-hidden ${
+        className={`no-touch-callout relative flex flex-col justify-between p-2.5 text-white select-none touch-pan-y overflow-hidden ${
           isDarkStyle
             ? 'rounded-xl border border-white/10'
             : 'border-b-2 border-[#0a0c10]'
@@ -253,15 +262,51 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
     padBoxShadow = 'inset 0 1px 0 rgba(255, 255, 255, 0.06)';
   }
 
-  // LIVE MODE: Zero long-press timers — instant trigger on pointerdown
+  // LIVE MODE: Movement-threshold tap detection (prevents accidental triggers during vertical scroll)
+  const handleLivePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!e.isPrimary) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    liveTapRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+      moved: false,
+    };
+  };
+
+  const handleLivePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const tap = liveTapRef.current;
+    if (!tap || tap.pointerId !== e.pointerId || tap.moved) return;
+    if (Math.hypot(e.clientX - tap.startX, e.clientY - tap.startY) > MOVE_CANCEL_PX) {
+      tap.moved = true;
+    }
+  };
+
+  const handleLivePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const tap = liveTapRef.current;
+    if (!tap || tap.pointerId !== e.pointerId) return;
+    const moved =
+      tap.moved ||
+      Math.hypot(e.clientX - tap.startX, e.clientY - tap.startY) > MOVE_CANCEL_PX;
+    liveTapRef.current = null;
+    if (!moved) {
+      onTrigger(cue.id);
+    }
+  };
+
+  const handleLivePointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (liveTapRef.current?.pointerId === e.pointerId) {
+      liveTapRef.current = null;
+    }
+  };
+
   return (
     <button
       type="button"
-      onPointerDown={(e) => {
-        if (!e.isPrimary) return;
-        if (e.pointerType === 'mouse' && e.button !== 0) return;
-        onTrigger(cue.id);
-      }}
+      onPointerDown={handleLivePointerDown}
+      onPointerMove={handleLivePointerMove}
+      onPointerUp={handleLivePointerUp}
+      onPointerCancel={handleLivePointerCancel}
       onContextMenu={handleContextMenu}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -269,7 +314,7 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
           onTrigger(cue.id);
         }
       }}
-      className={`no-touch-callout select-none touch-manipulation group relative w-full min-h-[86px] sm:min-h-[92px] px-3 py-2.5 text-left flex flex-col justify-between overflow-hidden transition-transform duration-100 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-white ${
+      className={`no-touch-callout select-none touch-pan-y group relative w-full min-h-[86px] sm:min-h-[92px] px-3 py-2.5 text-left flex flex-col justify-between overflow-hidden transition-transform duration-100 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-white ${
         isDarkStyle
           ? 'rounded-xl border border-white/10'
           : 'border-b-2 border-[#0a0c10]'
