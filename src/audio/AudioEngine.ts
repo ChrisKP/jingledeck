@@ -53,82 +53,173 @@ type StateChangeListener = () => void;
 const FADE_OUT_ALL_SECONDS = 2.0;
 const SINGLE_CROSSFADE_SECONDS = 0.08;
 const ANTI_CLICK_SECONDS = 0.015;
-const KEEP_ALIVE_INTERVAL_MS = 20_000;
+const KEEP_ALIVE_WATCHDOG_MS = 20_000;
+/** ~-90.5 dBFS continuous dither floor (20 * log10(0.00003) ≈ -90.46 dBFS):
+ *  keeps iPadOS/Android audio pipelines, USB-C DACs, and Bluetooth receivers
+ *  awake during stage silence without producing audible hiss. */
+const KEEP_ALIVE_GAIN = 0.00003;
+const KEEP_ALIVE_BUFFER_SECONDS = 2;
 
 export class CartwallAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
-  private silentBuffer: AudioBuffer | null = null;
+  private keepAliveBuffer: AudioBuffer | null = null;
+  private keepAliveSource: AudioBufferSourceNode | null = null;
+  private keepAliveGain: GainNode | null = null;
   private keepAliveTimer: number | null = null;
   private masterVolume = 0.9;
   private voices = new Map<string, InternalVoice>();
   private previewVoice: PreviewVoice | null = null;
   private decodedCache = new Map<string, AudioBuffer>();
   private decodeInFlight = new Map<string, Promise<AudioBuffer | null>>();
+  private trackedCueIds = new Set<string>();
   private orderCounter = 0;
 
   private cueFinishedListeners = new Set<CueFinishedListener>();
   private stateChangeListeners = new Set<StateChangeListener>();
+
+  private isContextRunning(ctx: AudioContext): boolean {
+    return (ctx.state as string) === 'running';
+  }
+
+  private resumeContextNonBlocking(ctx: AudioContext): void {
+    const state = ctx.state as string;
+    if (state !== 'running' && state !== 'closed') {
+      void ctx.resume().catch(() => {});
+    }
+  }
+
+  private createKeepAliveBuffer(ctx: AudioContext): AudioBuffer {
+    const frameCount = Math.max(1, Math.floor(ctx.sampleRate * KEEP_ALIVE_BUFFER_SECONDS));
+    const buffer = ctx.createBuffer(1, frameCount, ctx.sampleRate);
+    const channel = buffer.getChannelData(0);
+    // Broadband uniform noise in [-1, 1] scaled by KEEP_ALIVE_GAIN (-90.5 dBFS)
+    // toggles +/-1 LSB on 16-bit/24-bit pipelines so DACs & Bluetooth codecs never gate to sleep.
+    for (let i = 0; i < frameCount; i++) {
+      channel[i] = Math.random() * 2 - 1;
+    }
+    return buffer;
+  }
+
+  private ensureKeepAliveRunning(ctx: AudioContext): void {
+    if ((ctx.state as string) === 'closed') return;
+    if (this.keepAliveSource && this.keepAliveGain) return;
+
+    try {
+      if (!this.keepAliveBuffer || this.keepAliveBuffer.sampleRate !== ctx.sampleRate) {
+        this.keepAliveBuffer = this.createKeepAliveBuffer(ctx);
+      }
+
+      const gainNode = ctx.createGain();
+      gainNode.gain.setValueAtTime(KEEP_ALIVE_GAIN, ctx.currentTime);
+      // Route directly to destination (bypassing masterGain) so lowering the master
+      // fader during stage silence still keeps hardware audio output awake.
+      gainNode.connect(ctx.destination);
+
+      const source = ctx.createBufferSource();
+      source.buffer = this.keepAliveBuffer;
+      source.loop = true;
+      source.connect(gainNode);
+
+      source.onended = () => {
+        if (this.keepAliveSource === source) {
+          this.keepAliveSource = null;
+          this.keepAliveGain = null;
+          try {
+            source.disconnect();
+            gainNode.disconnect();
+          } catch {
+            // Ignore cleanup errors
+          }
+        }
+      };
+
+      this.keepAliveSource = source;
+      this.keepAliveGain = gainNode;
+      source.start(0);
+    } catch {
+      this.keepAliveSource = null;
+      this.keepAliveGain = null;
+    }
+  }
+
+  private retryUncachedTrackedCues(): void {
+    if (this.trackedCueIds.size === 0) return;
+    const missing: string[] = [];
+    for (const id of this.trackedCueIds) {
+      if (!this.decodedCache.has(id) && !this.decodeInFlight.has(id)) {
+        missing.push(id);
+      }
+    }
+    if (missing.length > 0) {
+      void this.preloadShowCues(missing);
+    }
+  }
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new AudioCtx({ latencyHint: 'interactive' });
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.setValueAtTime(this.masterVolume, this.ctx.currentTime);
-      this.masterGain.connect(this.ctx.destination);
-      this.silentBuffer = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
-      this.startKeepAlive();
+      const ctx = new AudioCtx({ latencyHint: 'interactive' });
+      this.ctx = ctx;
+
+      this.masterGain = ctx.createGain();
+      this.masterGain.gain.setValueAtTime(this.masterVolume, ctx.currentTime);
+      this.masterGain.connect(ctx.destination);
+
+      ctx.addEventListener('statechange', () => {
+        if (this.ctx !== ctx) return;
+        const state = ctx.state as string;
+        if (state === 'suspended' || state === 'interrupted') {
+          if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+            this.resumeContextNonBlocking(ctx);
+          }
+        } else if (state === 'running') {
+          this.ensureKeepAliveRunning(ctx);
+          this.retryUncachedTrackedCues();
+          if (this.voices.size > 0) {
+            this.emitStateChange();
+          }
+        }
+      });
+
+      this.ensureKeepAliveRunning(ctx);
+      this.startKeepAliveWatchdog();
     }
 
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
+    if (!this.isContextRunning(this.ctx)) {
+      this.resumeContextNonBlocking(this.ctx);
     }
 
     return this.ctx;
   }
 
-  private playSilentSample(ctx: AudioContext): void {
-    try {
-      if (!this.silentBuffer) {
-        this.silentBuffer = ctx.createBuffer(1, 1, ctx.sampleRate);
-      }
-      const src = ctx.createBufferSource();
-      src.buffer = this.silentBuffer;
-      src.connect(ctx.destination);
-      src.start(0);
-    } catch {
-      // Ignore if audio context is not yet permitted to start
-    }
-  }
-
-  private startKeepAlive(): void {
+  private startKeepAliveWatchdog(): void {
     if (this.keepAliveTimer !== null) return;
     this.keepAliveTimer = window.setInterval(() => {
       if (!this.ctx || document.visibilityState !== 'visible') return;
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume().catch(() => {});
+      if (!this.isContextRunning(this.ctx)) {
+        this.resumeContextNonBlocking(this.ctx);
       }
-      if (this.voices.size === 0 && !this.previewVoice) {
-        this.playSilentSample(this.ctx);
-      }
-    }, KEEP_ALIVE_INTERVAL_MS);
+      this.ensureKeepAliveRunning(this.ctx);
+    }, KEEP_ALIVE_WATCHDOG_MS);
   }
 
   /**
-   * Initializes the low-latency AudioContext on first user pointer interaction
-   * and plays a silent 1-sample buffer to keep hardware audio output awake.
+   * Non-blocking pre-wake for global interaction and lifecycle events:
+   * creates/resumes the AudioContext whenever state !== 'running' (including
+   * iPadOS WebKit's 'interrupted' state) and guarantees the continuous
+   * ultra-low-level keep-alive signal is active.
    */
   public warmUp(): void {
     const ctx = this.ensureContext();
-    const wasSuspended = ctx.state === 'suspended';
-    if (wasSuspended) {
-      void ctx.resume().catch(() => {});
+    if (!this.isContextRunning(ctx)) {
+      this.resumeContextNonBlocking(ctx);
     }
-    if (wasSuspended || (this.voices.size === 0 && !this.previewVoice)) {
-      this.playSilentSample(ctx);
+    this.ensureKeepAliveRunning(ctx);
+    if (this.isContextRunning(ctx)) {
+      this.retryUncachedTrackedCues();
     }
   }
 
@@ -172,6 +263,7 @@ export class CartwallAudioEngine {
     cueId: string,
     arrayBuffer: ArrayBuffer
   ): Promise<AudioBuffer> {
+    this.trackedCueIds.add(cueId);
     const ctx = this.ensureContext();
     // Clone buffer because decodeAudioData detaches the passed ArrayBuffer
     const copy = arrayBuffer.slice(0);
@@ -216,6 +308,9 @@ export class CartwallAudioEngine {
    */
   public async preloadShowCues(cueIds: string[]): Promise<void> {
     if (cueIds.length === 0) return;
+    for (const id of cueIds) {
+      this.trackedCueIds.add(id);
+    }
 
     const needed = cueIds.filter(
       (id) => !this.decodedCache.has(id) && !this.decodeInFlight.has(id)
@@ -266,9 +361,11 @@ export class CartwallAudioEngine {
     if (cueId) {
       this.decodedCache.delete(cueId);
       this.decodeInFlight.delete(cueId);
+      this.trackedCueIds.delete(cueId);
     } else {
       this.decodedCache.clear();
       this.decodeInFlight.clear();
+      this.trackedCueIds.clear();
     }
   }
 
@@ -378,10 +475,10 @@ export class CartwallAudioEngine {
     options?: CuePlaybackOptions
   ): boolean | Promise<boolean> {
     const ctx = this.ensureContext();
-    if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
-      this.playSilentSample(ctx);
+    if (!this.isContextRunning(ctx)) {
+      this.resumeContextNonBlocking(ctx);
     }
+    this.ensureKeepAliveRunning(ctx);
 
     const existing = this.voices.get(cueId);
 
@@ -482,13 +579,14 @@ export class CartwallAudioEngine {
     );
 
     const gainNode = ctx.createGain();
-    const now = ctx.currentTime;
-    gainNode.gain.setValueAtTime(volume, now);
     gainNode.connect(this.masterGain);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(gainNode);
+
+    const startTime = ctx.currentTime;
+    gainNode.gain.setValueAtTime(volume, startTime);
 
     const voice: InternalVoice = {
       cueId,
@@ -500,7 +598,7 @@ export class CartwallAudioEngine {
       trimStart,
       trimEnd,
       trimmedDuration,
-      contextStartTime: now,
+      contextStartTime: startTime,
       offsetSeconds: 0,
       startedOrder: ++this.orderCounter,
       fadeTimer: null,
@@ -729,9 +827,10 @@ export class CartwallAudioEngine {
       }
     } else {
       const ctx = this.ensureContext();
-      if (ctx.state === 'suspended') {
-        void ctx.resume().catch(() => {});
+      if (!this.isContextRunning(ctx)) {
+        this.resumeContextNonBlocking(ctx);
       }
+      this.ensureKeepAliveRunning(ctx);
       for (const voice of allVoices) {
         if (voice.state === 'paused') {
           this.resumeVoice(voice);

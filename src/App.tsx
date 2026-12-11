@@ -116,28 +116,44 @@ export default function App() {
     }, 3400);
   }, []);
 
-  // Warm up low-latency AudioContext on first pointer interaction & visibility return
+  // Pre-wake AudioContext on any user interaction (touchstart, pointerdown, keydown)
+  // and on page lifecycle resume (visibilitychange, pageshow) so audio is running before a tap finishes.
   useEffect(() => {
-    const handlePointerWarmUp = () => {
+    const handleInteractionWake = () => {
       audioEngine.warmUp();
     };
-    const handleVisibilityWarmUp = () => {
+    const handleVisibilityWake = () => {
       if (document.visibilityState === 'visible') {
         audioEngine.warmUp();
       }
     };
+    const handlePageShowWake = () => {
+      audioEngine.warmUp();
+    };
 
-    window.addEventListener('pointerdown', handlePointerWarmUp, {
+    const passiveCapture: AddEventListenerOptions = {
       passive: true,
       capture: true,
-    });
-    document.addEventListener('visibilitychange', handleVisibilityWarmUp);
+    };
+
+    window.addEventListener('pointerdown', handleInteractionWake, passiveCapture);
+    window.addEventListener('touchstart', handleInteractionWake, passiveCapture);
+    window.addEventListener('keydown', handleInteractionWake, passiveCapture);
+    window.addEventListener('pageshow', handlePageShowWake);
+    document.addEventListener('visibilitychange', handleVisibilityWake);
 
     return () => {
-      window.removeEventListener('pointerdown', handlePointerWarmUp, {
+      window.removeEventListener('pointerdown', handleInteractionWake, {
         capture: true,
       });
-      document.removeEventListener('visibilitychange', handleVisibilityWarmUp);
+      window.removeEventListener('touchstart', handleInteractionWake, {
+        capture: true,
+      });
+      window.removeEventListener('keydown', handleInteractionWake, {
+        capture: true,
+      });
+      window.removeEventListener('pageshow', handlePageShowWake);
+      document.removeEventListener('visibilitychange', handleVisibilityWake);
     };
   }, []);
 
