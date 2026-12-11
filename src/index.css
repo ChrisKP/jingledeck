@@ -19,6 +19,7 @@
     font-family: var(--font-sans);
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
     overscroll-behavior: none;
     user-select: none;
     -webkit-user-select: none;
@@ -28,7 +29,17 @@
   textarea {
     user-select: text;
     -webkit-user-select: text;
+    -webkit-touch-callout: default;
   }
+}
+
+/* Prevent iOS/iPadOS touch callout, text selection, and double-tap delay on cue pads */
+.no-touch-callout,
+.no-touch-callout * {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
 }
 
 .font-led {

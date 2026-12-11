@@ -25,6 +25,16 @@ export function formatPreciseDuration(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
+export function formatCountdown(remainingSeconds: number): string {
+  const clamped = Number.isFinite(remainingSeconds) ? Math.max(0, remainingSeconds) : 0;
+  const tenths = Math.floor(clamped * 10);
+  const d = tenths % 10;
+  const totalSecs = Math.floor(tenths / 10);
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return `-${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${d}`;
+}
+
 export function formatMasterElapsed(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) {
     return '00:00:00.0';

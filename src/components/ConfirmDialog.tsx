@@ -32,7 +32,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       onClick={onCancel}
     >
       <div
-        className="w-full max-w-sm rounded-xl bg-[#161a24] border border-white/12 shadow-2xl p-5 space-y-4"
+        className="w-full max-w-sm rounded-2xl bg-[#11131A] border border-white/10 shadow-2xl p-5 space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <h2 id="confirm-dialog-title" className="text-base font-bold text-white">

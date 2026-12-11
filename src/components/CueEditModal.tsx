@@ -44,7 +44,7 @@ export const CueEditModal: React.FC<CueEditModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-xl bg-[#161a24] border border-white/12 shadow-2xl overflow-hidden"
+        className="w-full max-w-md rounded-2xl bg-[#11131A] border border-white/10 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">

@@ -401,11 +401,11 @@ export const CueSettingsModal: React.FC<CueSettingsModalProps> = ({
       onClick={handleCancel}
     >
       <div
-        className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-xl bg-[#161a24] border border-white/14 shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-2xl bg-[#11131A] border border-white/10 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-3.5 border-b border-white/10 bg-[#12161f]">
+        <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-3.5 border-b border-white/10 bg-[#0D0F16]">
           <div className="min-w-0">
             <h2
               id="cue-settings-modal-title"
@@ -676,13 +676,13 @@ export const CueSettingsModal: React.FC<CueSettingsModalProps> = ({
         </div>
 
         {/* Footer Actions: Preview, Reset Trim, Cancel, Save */}
-        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5 border-t border-white/10 bg-[#12161f]">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5 border-t border-white/10 bg-[#0D0F16]">
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={!buffer}
               onClick={handleTogglePreview}
-              className={`min-h-[48px] px-4 rounded-lg border text-sm font-bold flex items-center gap-2 whitespace-nowrap active:scale-[0.98] disabled:opacity-40 ${
+              className={`min-h-[48px] px-4 rounded-full border text-sm font-bold flex items-center gap-2 whitespace-nowrap active:scale-[0.98] disabled:opacity-40 ${
                 isPreviewing
                   ? 'bg-red-600 border-red-400/60 text-white'
                   : 'bg-emerald-600 border-emerald-300/60 text-white'
@@ -705,7 +705,7 @@ export const CueSettingsModal: React.FC<CueSettingsModalProps> = ({
               type="button"
               onClick={handleResetTrim}
               disabled={startTime === 0 && Math.abs(endTime - totalDuration) < 0.002}
-              className="min-h-[48px] px-3.5 rounded-lg bg-[#23293a] border border-white/10 text-xs sm:text-sm font-semibold text-zinc-200 flex items-center gap-1.5 whitespace-nowrap active:bg-[#30384e] disabled:opacity-40"
+              className="min-h-[48px] px-3.5 rounded-full bg-[#181B24] border border-white/10 text-xs sm:text-sm font-semibold text-zinc-200 flex items-center gap-1.5 whitespace-nowrap active:bg-white/10 disabled:opacity-40"
             >
               <RotateCcw className="w-4 h-4 shrink-0" />
               <span>Reset Trim</span>
@@ -716,14 +716,14 @@ export const CueSettingsModal: React.FC<CueSettingsModalProps> = ({
             <button
               type="button"
               onClick={handleCancel}
-              className="min-h-[48px] px-4 rounded-lg bg-[#252a38] text-sm font-semibold text-zinc-200 active:bg-[#31384a] whitespace-nowrap"
+              className="min-h-[48px] px-4 rounded-full bg-[#181B24] border border-white/10 text-sm font-semibold text-zinc-200 active:bg-white/10 whitespace-nowrap"
             >
               Cancel
             </button>
             <button
               type="button"
               onClick={handleSave}
-              className="min-h-[48px] px-5 rounded-lg bg-amber-500 text-zinc-950 text-sm font-bold active:bg-amber-400 whitespace-nowrap"
+              className="min-h-[48px] px-5 rounded-full bg-amber-400 text-zinc-950 text-sm font-bold active:bg-amber-300 whitespace-nowrap"
             >
               Save
             </button>

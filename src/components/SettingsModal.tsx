@@ -78,7 +78,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }}
     >
       <div
-        className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-xl bg-[#161a24] border border-white/12 shadow-2xl overflow-hidden"
+        className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-2xl bg-[#11131A] border border-white/10 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-white/10">

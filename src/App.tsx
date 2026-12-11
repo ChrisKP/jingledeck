@@ -774,7 +774,13 @@ export default function App() {
       )}
 
       {/* Multi-Column Tactile Cue Grid */}
-      <main className="flex-1 min-h-0 flex overflow-x-auto overflow-y-hidden cartwall-scroll bg-[#0a0c10]">
+      <main
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        className="no-touch-callout select-none flex-1 min-h-0 flex overflow-x-auto overflow-y-hidden cartwall-scroll bg-[#0a0c10]"
+      >
         {config.columns.map((column, index) => (
           <CueColumn
             key={column.id}

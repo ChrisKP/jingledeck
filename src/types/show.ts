@@ -11,15 +11,17 @@ export type ColumnColorId =
 export interface ColumnTheme {
   id: ColumnColorId;
   label: string;
-  /** Primary resting pad color */
-  padBg: string;
-  /** Brightened / pressed pad color while playing */
-  padActiveBg: string;
-  /** Dimmed color when cue has already been played */
-  padPlayedBg: string;
-  /** Header subtle accent bar & swatch color */
+  /** Crisp color-coded accent bar & LED color */
+  accent: string;
+  /** Ambient playing glow shadow color */
+  glow: string;
+  /** Subtle active background wash over #181B24 */
+  tintBg: string;
+  /** Smooth left-to-right progress bar fill wash */
+  progressFill: string;
+  /** Primary swatch color for pickers */
   swatch: string;
-  /** Active playing border highlight */
+  /** Active border highlight */
   activeRing: string;
 }
 
@@ -27,74 +29,82 @@ export const COLUMN_THEMES: Record<ColumnColorId, ColumnTheme> = {
   crimson: {
     id: 'crimson',
     label: 'Crimson Red',
-    padBg: '#c40f1d',
-    padActiveBg: '#e21929',
-    padPlayedBg: '#5c1118',
-    swatch: '#d61524',
-    activeRing: '#ff8a93',
+    accent: '#ef4444',
+    glow: 'rgba(239, 68, 68, 0.32)',
+    tintBg: 'rgba(239, 68, 68, 0.14)',
+    progressFill: 'rgba(239, 68, 68, 0.24)',
+    swatch: '#ef4444',
+    activeRing: 'rgba(248, 113, 113, 0.85)',
   },
   purple: {
     id: 'purple',
-    label: 'Broadcast Purple',
-    padBg: '#8642cf',
-    padActiveBg: '#9f57eb',
-    padPlayedBg: '#3f2263',
-    swatch: '#934ce0',
-    activeRing: '#d8b4fe',
+    label: 'Studio Violet',
+    accent: '#a855f7',
+    glow: 'rgba(168, 85, 247, 0.32)',
+    tintBg: 'rgba(168, 85, 247, 0.14)',
+    progressFill: 'rgba(168, 85, 247, 0.24)',
+    swatch: '#a855f7',
+    activeRing: 'rgba(192, 132, 252, 0.85)',
   },
   emerald: {
     id: 'emerald',
     label: 'Emerald Green',
-    padBg: '#048a5c',
-    padActiveBg: '#07ab73',
-    padPlayedBg: '#0c4532',
-    swatch: '#059e68',
-    activeRing: '#6ee7b7',
+    accent: '#10b981',
+    glow: 'rgba(16, 185, 129, 0.30)',
+    tintBg: 'rgba(16, 185, 129, 0.14)',
+    progressFill: 'rgba(16, 185, 129, 0.24)',
+    swatch: '#10b981',
+    activeRing: 'rgba(52, 211, 153, 0.85)',
   },
   teal: {
     id: 'teal',
-    label: 'Broadcast Teal',
-    padBg: '#027db8',
-    padActiveBg: '#0598de',
-    padPlayedBg: '#0c3e59',
-    swatch: '#038bcc',
-    activeRing: '#7dd3fc',
+    label: 'Broadcast Cyan',
+    accent: '#06b6d4',
+    glow: 'rgba(6, 182, 212, 0.30)',
+    tintBg: 'rgba(6, 182, 212, 0.14)',
+    progressFill: 'rgba(6, 182, 212, 0.24)',
+    swatch: '#06b6d4',
+    activeRing: 'rgba(34, 211, 238, 0.85)',
   },
   amber: {
     id: 'amber',
     label: 'Amber Gold',
-    padBg: '#c28000',
-    padActiveBg: '#de9600',
-    padPlayedBg: '#5c3f08',
-    swatch: '#d68e00',
-    activeRing: '#fde047',
+    accent: '#f59e0b',
+    glow: 'rgba(245, 158, 11, 0.30)',
+    tintBg: 'rgba(245, 158, 11, 0.14)',
+    progressFill: 'rgba(245, 158, 11, 0.24)',
+    swatch: '#f59e0b',
+    activeRing: 'rgba(251, 191, 36, 0.85)',
   },
   cobalt: {
     id: 'cobalt',
     label: 'Cobalt Blue',
-    padBg: '#2752c7',
-    padActiveBg: '#3867e8',
-    padPlayedBg: '#182c66',
-    swatch: '#2f5ee0',
-    activeRing: '#93c5fd',
+    accent: '#3b82f6',
+    glow: 'rgba(59, 130, 246, 0.32)',
+    tintBg: 'rgba(59, 130, 246, 0.14)',
+    progressFill: 'rgba(59, 130, 246, 0.24)',
+    swatch: '#3b82f6',
+    activeRing: 'rgba(96, 165, 250, 0.85)',
   },
   orange: {
     id: 'orange',
     label: 'Signal Orange',
-    padBg: '#c44b0c',
-    padActiveBg: '#e35c14',
-    padPlayedBg: '#5e270b',
-    swatch: '#d95611',
-    activeRing: '#fdba74',
+    accent: '#f97316',
+    glow: 'rgba(249, 115, 22, 0.32)',
+    tintBg: 'rgba(249, 115, 22, 0.14)',
+    progressFill: 'rgba(249, 115, 22, 0.24)',
+    swatch: '#f97316',
+    activeRing: 'rgba(251, 146, 60, 0.85)',
   },
   rose: {
     id: 'rose',
     label: 'Stage Rose',
-    padBg: '#b51d60',
-    padActiveBg: '#d42673',
-    padPlayedBg: '#571231',
-    swatch: '#c7226b',
-    activeRing: '#f9a8d4',
+    accent: '#f43f5e',
+    glow: 'rgba(244, 63, 94, 0.32)',
+    tintBg: 'rgba(244, 63, 94, 0.14)',
+    progressFill: 'rgba(244, 63, 94, 0.24)',
+    swatch: '#f43f5e',
+    activeRing: 'rgba(251, 113, 133, 0.85)',
   },
 };
 
