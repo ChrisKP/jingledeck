@@ -103,7 +103,32 @@ export default function App() {
     }, 3400);
   }, []);
 
-  // Hydrate board config from IndexedDB on first load
+  // Warm up low-latency AudioContext on first pointer interaction & visibility return
+  useEffect(() => {
+    const handlePointerWarmUp = () => {
+      audioEngine.warmUp();
+    };
+    const handleVisibilityWarmUp = () => {
+      if (document.visibilityState === 'visible') {
+        audioEngine.warmUp();
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerWarmUp, {
+      passive: true,
+      capture: true,
+    });
+    document.addEventListener('visibilitychange', handleVisibilityWarmUp);
+
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerWarmUp, {
+        capture: true,
+      });
+      document.removeEventListener('visibilitychange', handleVisibilityWarmUp);
+    };
+  }, []);
+
+  // Hydrate board config from IndexedDB on first load and pre-decode all cues into RAM
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -113,6 +138,7 @@ export default function App() {
         if (saved && Array.isArray(saved.columns) && saved.columns.length > 0) {
           setConfig(saved);
           audioEngine.setMasterVolume(saved.masterVolume);
+          void audioEngine.preloadShowCues(saved.cues.map((c) => c.id));
         } else {
           const initial = createDefaultShowConfig();
           setConfig(initial);
@@ -172,13 +198,13 @@ export default function App() {
         .find((c) => c.duration > 0 && c.size > 0);
       if (!nextCue) return;
 
-      void audioEngine
-        .triggerCue(
+      void Promise.resolve(
+        audioEngine.triggerCue(
           nextCue.id,
           currentConfig.playbackMode,
           currentConfig.secondTouchAction
         )
-        .catch(() => {});
+      ).catch(() => {});
     });
 
     const unsubState = audioEngine.subscribeStateChange(() => {
@@ -276,16 +302,26 @@ export default function App() {
     ? (cueById.get(snapshot.primaryCueId)?.title ?? null)
     : null;
 
-  // Audio Transport Actions
+  // Audio Transport Actions (synchronous zero-latency hot path when pre-decoded)
   const handleTriggerCue = useCallback(
-    async (cueId: string) => {
+    (cueId: string) => {
       try {
-        const ok = await audioEngine.triggerCue(
+        const result = audioEngine.triggerCue(
           cueId,
           config.playbackMode,
           config.secondTouchAction
         );
-        if (!ok) {
+        if (result instanceof Promise) {
+          void result
+            .then((ok) => {
+              if (!ok) {
+                showToast('Audio data missing for this cue.', 'error');
+              }
+            })
+            .catch(() => {
+              showToast('Unable to decode or play this audio file.', 'error');
+            });
+        } else if (!result) {
           showToast('Audio data missing for this cue.', 'error');
         }
       } catch {
@@ -347,8 +383,8 @@ export default function App() {
         const file = files[i];
         try {
           const arrayBuffer = await file.arrayBuffer();
-          const duration = await audioEngine.decodeAudioDuration(arrayBuffer);
           const id = `cue-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 7)}`;
+          const decoded = await audioEngine.decodeAndCacheArrayBuffer(id, arrayBuffer);
 
           newCues.push({
             id,
@@ -356,7 +392,7 @@ export default function App() {
             title: cleanAudioTitle(file.name),
             fileName: file.name,
             mimeType: file.type || 'audio/mpeg',
-            duration,
+            duration: decoded.duration,
             size: arrayBuffer.byteLength,
             played: false,
             createdAt: Date.now() + i,
@@ -410,6 +446,7 @@ export default function App() {
         ...prev,
         cues: [...prev.cues, ...cues],
       }));
+      void audioEngine.preloadShowCues(cues.map((c) => c.id));
       showToast(`Generated ${cues.length} built-in demo jingles across your columns.`);
       setSettingsOpen(false);
     } catch {
@@ -575,6 +612,7 @@ export default function App() {
         const restored = await importShowFromPayload(text);
         setConfig(restored);
         audioEngine.setMasterVolume(restored.masterVolume);
+        void audioEngine.preloadShowCues(restored.cues.map((c) => c.id));
         setSettingsOpen(false);
         showToast(
           `Imported "${restored.showName}" (${restored.cues.length} cues).`

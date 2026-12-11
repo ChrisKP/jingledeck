@@ -115,8 +115,18 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
   return (
     <button
       type="button"
-      onClick={() => onTrigger(cue.id)}
-      className={`group relative w-full min-h-[86px] sm:min-h-[92px] px-3 py-2.5 text-left flex flex-col justify-between overflow-hidden border-b-2 border-[#0a0c10] transition-transform duration-100 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-white ${
+      onPointerDown={(e) => {
+        if (!e.isPrimary) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        onTrigger(cue.id);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onTrigger(cue.id);
+        }
+      }}
+      className={`group relative w-full min-h-[86px] sm:min-h-[92px] px-3 py-2.5 text-left flex flex-col justify-between overflow-hidden border-b-2 border-[#0a0c10] touch-manipulation transition-transform duration-100 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-white ${
         cue.played && !isActive ? 'text-white/75' : 'text-white'
       }`}
       style={{

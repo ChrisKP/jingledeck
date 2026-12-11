@@ -1,4 +1,4 @@
-import { getAudioFile } from '../storage/ShowDatabase';
+import { getAllAudioFiles, getAudioFile } from '../storage/ShowDatabase';
 import {
   PlaybackMode,
   PlaybackSnapshot,
@@ -29,13 +29,17 @@ type StateChangeListener = () => void;
 const FADE_OUT_ALL_SECONDS = 2.0;
 const SINGLE_CROSSFADE_SECONDS = 0.08;
 const ANTI_CLICK_SECONDS = 0.015;
+const KEEP_ALIVE_INTERVAL_MS = 20_000;
 
 export class CartwallAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private silentBuffer: AudioBuffer | null = null;
+  private keepAliveTimer: number | null = null;
   private masterVolume = 0.9;
   private voices = new Map<string, InternalVoice>();
   private decodedCache = new Map<string, AudioBuffer>();
+  private decodeInFlight = new Map<string, Promise<AudioBuffer | null>>();
   private orderCounter = 0;
 
   private cueFinishedListeners = new Set<CueFinishedListener>();
@@ -50,13 +54,57 @@ export class CartwallAudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.setValueAtTime(this.masterVolume, this.ctx.currentTime);
       this.masterGain.connect(this.ctx.destination);
+      this.silentBuffer = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+      this.startKeepAlive();
     }
 
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
 
     return this.ctx;
+  }
+
+  private playSilentSample(ctx: AudioContext): void {
+    try {
+      if (!this.silentBuffer) {
+        this.silentBuffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = this.silentBuffer;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // Ignore if audio context is not yet permitted to start
+    }
+  }
+
+  private startKeepAlive(): void {
+    if (this.keepAliveTimer !== null) return;
+    this.keepAliveTimer = window.setInterval(() => {
+      if (!this.ctx || document.visibilityState !== 'visible') return;
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      if (this.voices.size === 0) {
+        this.playSilentSample(this.ctx);
+      }
+    }, KEEP_ALIVE_INTERVAL_MS);
+  }
+
+  /**
+   * Initializes the low-latency AudioContext on first user pointer interaction
+   * and plays a silent 1-sample buffer to keep hardware audio output awake.
+   */
+  public warmUp(): void {
+    const ctx = this.ensureContext();
+    const wasSuspended = ctx.state === 'suspended';
+    if (wasSuspended) {
+      void ctx.resume().catch(() => {});
+    }
+    if (wasSuspended || this.voices.size === 0) {
+      this.playSilentSample(ctx);
+    }
   }
 
   public subscribeCueFinished(listener: CueFinishedListener): () => void {
@@ -91,9 +139,24 @@ export class CartwallAudioEngine {
     }
   }
 
-  public async decodeAudioDuration(arrayBuffer: ArrayBuffer): Promise<number> {
+  public getCachedBuffer(cueId: string): AudioBuffer | undefined {
+    return this.decodedCache.get(cueId);
+  }
+
+  public async decodeAndCacheArrayBuffer(
+    cueId: string,
+    arrayBuffer: ArrayBuffer
+  ): Promise<AudioBuffer> {
     const ctx = this.ensureContext();
     // Clone buffer because decodeAudioData detaches the passed ArrayBuffer
+    const copy = arrayBuffer.slice(0);
+    const decoded = await ctx.decodeAudioData(copy);
+    this.decodedCache.set(cueId, decoded);
+    return decoded;
+  }
+
+  public async decodeAudioDuration(arrayBuffer: ArrayBuffer): Promise<number> {
+    const ctx = this.ensureContext();
     const copy = arrayBuffer.slice(0);
     const decoded = await ctx.decodeAudioData(copy);
     return decoded.duration;
@@ -103,32 +166,101 @@ export class CartwallAudioEngine {
     const cached = this.decodedCache.get(cueId);
     if (cached) return cached;
 
-    const stored = await getAudioFile(cueId);
-    if (!stored) return null;
+    const existingPromise = this.decodeInFlight.get(cueId);
+    if (existingPromise) return existingPromise;
 
-    const ctx = this.ensureContext();
-    const copy = stored.arrayBuffer.slice(0);
-    const decoded = await ctx.decodeAudioData(copy);
-    this.decodedCache.set(cueId, decoded);
-    return decoded;
+    const promise = (async (): Promise<AudioBuffer | null> => {
+      try {
+        const stored = await getAudioFile(cueId);
+        if (!stored) return null;
+        return await this.decodeAndCacheArrayBuffer(cueId, stored.arrayBuffer);
+      } catch {
+        return null;
+      } finally {
+        this.decodeInFlight.delete(cueId);
+      }
+    })();
+
+    this.decodeInFlight.set(cueId, promise);
+    return promise;
+  }
+
+  /**
+   * Reads all stored ArrayBuffers for the active show from IndexedDB and
+   * pre-decodes them into in-memory AudioBuffers so pad triggers have zero decode delay.
+   */
+  public async preloadShowCues(cueIds: string[]): Promise<void> {
+    if (cueIds.length === 0) return;
+
+    const needed = cueIds.filter(
+      (id) => !this.decodedCache.has(id) && !this.decodeInFlight.has(id)
+    );
+    if (needed.length === 0) return;
+
+    try {
+      const allStored = await getAllAudioFiles();
+      const neededSet = new Set(needed);
+      const filesToDecode = allStored.filter((file) => neededSet.has(file.id));
+      if (filesToDecode.length === 0) return;
+
+      // Decode in small batches of 2 to keep UI responsive while warming the entire board
+      const concurrency = 2;
+      let cursor = 0;
+
+      const worker = async () => {
+        while (cursor < filesToDecode.length) {
+          const item = filesToDecode[cursor++];
+          if (this.decodedCache.has(item.id)) continue;
+
+          const existing = this.decodeInFlight.get(item.id);
+          if (existing) {
+            await existing;
+            continue;
+          }
+
+          const decodeTask = this.decodeAndCacheArrayBuffer(item.id, item.arrayBuffer)
+            .catch(() => null)
+            .finally(() => {
+              this.decodeInFlight.delete(item.id);
+            });
+          this.decodeInFlight.set(item.id, decodeTask);
+          await decodeTask;
+        }
+      };
+
+      const workers = Array.from(
+        { length: Math.min(concurrency, filesToDecode.length) },
+        () => worker()
+      );
+      await Promise.all(workers);
+    } catch {
+      // Individual pads still fall back to on-demand decode if batch preload fails
+    }
   }
 
   public evictCache(cueId?: string): void {
     if (cueId) {
       this.decodedCache.delete(cueId);
+      this.decodeInFlight.delete(cueId);
     } else {
       this.decodedCache.clear();
+      this.decodeInFlight.clear();
     }
   }
 
-  public async triggerCue(
+  /**
+   * Triggers cue playback synchronously when the AudioBuffer is already pre-decoded
+   * in memory (zero-latency hot path), falling back to async IndexedDB decode only if uncached.
+   */
+  public triggerCue(
     cueId: string,
     mode: PlaybackMode,
     secondTouch: SecondTouchAction
-  ): Promise<boolean> {
+  ): boolean | Promise<boolean> {
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') {
-      await ctx.resume();
+      void ctx.resume().catch(() => {});
+      this.playSilentSample(ctx);
     }
 
     const existing = this.voices.get(cueId);
@@ -170,14 +302,21 @@ export class CartwallAudioEngine {
       }
     }
 
-    const buffer = await this.preloadCue(cueId);
-    if (!buffer) {
-      return false;
+    // Zero-latency synchronous path: pre-decoded AudioBuffer already in RAM
+    const cachedBuffer = this.decodedCache.get(cueId);
+    if (cachedBuffer) {
+      this.startNewVoice(cueId, cachedBuffer, 0);
+      this.emitStateChange();
+      return true;
     }
 
-    this.startNewVoice(cueId, buffer, 0);
-    this.emitStateChange();
-    return true;
+    // Fallback async path if pad is tapped before background pre-decode completes
+    return this.preloadCue(cueId).then((buffer) => {
+      if (!buffer) return false;
+      this.startNewVoice(cueId, buffer, 0);
+      this.emitStateChange();
+      return true;
+    });
   }
 
   private startNewVoice(cueId: string, buffer: AudioBuffer, offsetSeconds: number): void {
@@ -186,8 +325,7 @@ export class CartwallAudioEngine {
 
     const gainNode = ctx.createGain();
     const now = ctx.currentTime;
-    gainNode.gain.setValueAtTime(0.001, now);
-    gainNode.gain.linearRampToValueAtTime(1.0, now + 0.008);
+    gainNode.gain.setValueAtTime(1.0, now);
     gainNode.connect(this.masterGain);
 
     const source = ctx.createBufferSource();
@@ -218,8 +356,12 @@ export class CartwallAudioEngine {
     };
 
     this.voices.set(cueId, voice);
-    const safeOffset = Math.min(Math.max(0, offsetSeconds), Math.max(0, buffer.duration - 0.01));
-    source.start(now, safeOffset);
+    if (offsetSeconds <= 0) {
+      source.start(0);
+    } else {
+      const safeOffset = Math.min(offsetSeconds, Math.max(0, buffer.duration - 0.01));
+      source.start(0, safeOffset);
+    }
   }
 
   private resumeVoice(voice: InternalVoice): void {
@@ -229,7 +371,7 @@ export class CartwallAudioEngine {
     const now = ctx.currentTime;
     const gainNode = ctx.createGain();
     gainNode.gain.setValueAtTime(0.001, now);
-    gainNode.gain.linearRampToValueAtTime(1.0, now + 0.01);
+    gainNode.gain.linearRampToValueAtTime(1.0, now + 0.008);
     gainNode.connect(this.masterGain);
 
     const source = ctx.createBufferSource();
@@ -257,7 +399,7 @@ export class CartwallAudioEngine {
       Math.max(0, voice.offsetSeconds),
       Math.max(0, voice.buffer.duration - 0.01)
     );
-    source.start(now, safeOffset);
+    source.start(0, safeOffset);
   }
 
   private pauseVoice(voice: InternalVoice): void {
@@ -425,7 +567,7 @@ export class CartwallAudioEngine {
     } else {
       const ctx = this.ensureContext();
       if (ctx.state === 'suspended') {
-        void ctx.resume();
+        void ctx.resume().catch(() => {});
       }
       for (const voice of allVoices) {
         if (voice.state === 'paused') {
