@@ -11,6 +11,7 @@ import {
   BoardColumn,
   COLUMN_THEMES,
   CuePad,
+  PadStyle,
   VoiceSnapshot,
 } from '../types/show';
 import { CuePadButton } from './CuePadButton';
@@ -19,6 +20,7 @@ interface CueColumnProps {
   column: BoardColumn;
   cues: CuePad[];
   voices: Record<string, VoiceSnapshot>;
+  padStyle: PadStyle;
   autoNextEnabled: boolean;
   queuedNextCueIds: Set<string>;
   editMode: boolean;
@@ -43,6 +45,7 @@ export const CueColumn: React.FC<CueColumnProps> = ({
   column,
   cues,
   voices,
+  padStyle,
   autoNextEnabled,
   queuedNextCueIds,
   editMode,
@@ -224,12 +227,19 @@ export const CueColumn: React.FC<CueColumnProps> = ({
       </div>
 
       {/* Scrollable Stacked Tactile Cue Pads */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain cartwall-scroll p-2 space-y-2 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+      <div
+        className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain cartwall-scroll ${
+          padStyle === 'dark'
+            ? 'p-2 space-y-2 pb-[calc(1.75rem+env(safe-area-inset-bottom))]'
+            : 'pb-[calc(1.75rem+env(safe-area-inset-bottom))]'
+        }`}
+      >
         {cues.map((cue, idx) => (
           <CuePadButton
             key={cue.id}
             cue={cue}
             theme={theme}
+            padStyle={padStyle}
             voice={voices[cue.id]}
             isQueuedNext={queuedNextCueIds.has(cue.id)}
             editMode={editMode}

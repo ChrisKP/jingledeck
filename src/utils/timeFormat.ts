@@ -35,6 +35,19 @@ export function formatCountdown(remainingSeconds: number): string {
   return `-${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${d}`;
 }
 
+export function formatPadRemaining(remainingSeconds: number): string {
+  const clamped = Number.isFinite(remainingSeconds) ? Math.max(0, remainingSeconds) : 0;
+  const totalSeconds = clamped > 0.05 ? Math.ceil(clamped) : 0;
+  const hours = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const secs = totalSeconds % 60;
+
+  if (hours > 0) {
+    return `-${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `-${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function formatMasterElapsed(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) {
     return '00:00:00.0';

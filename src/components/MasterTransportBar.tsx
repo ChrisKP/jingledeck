@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeftRight,
   Check,
+  Lock,
   OctagonX,
   Pause,
   Play,
+  Settings,
   SlidersHorizontal,
   TrendingDown,
   Volume2,
@@ -17,6 +18,8 @@ interface MasterTransportBarProps {
   showName: string;
   snapshot: PlaybackSnapshot;
   primaryCueTitle: string | null;
+  primaryCueColumn: string | null;
+  primaryCueColor?: string | null;
   playbackMode: PlaybackMode;
   masterVolume: number;
   editMode: boolean;
@@ -26,13 +29,18 @@ interface MasterTransportBarProps {
   onChangePlaybackMode: (mode: PlaybackMode) => void;
   onChangeMasterVolume: (volume: number) => void;
   onToggleEditMode: () => void;
+  onEditHoldHint?: () => void;
   onOpenSettings: () => void;
 }
+
+const EDIT_HOLD_MS = 1000;
 
 export const MasterTransportBar: React.FC<MasterTransportBarProps> = ({
   showName,
   snapshot,
   primaryCueTitle,
+  primaryCueColumn,
+  primaryCueColor,
   playbackMode,
   masterVolume,
   editMode,
@@ -42,10 +50,16 @@ export const MasterTransportBar: React.FC<MasterTransportBarProps> = ({
   onChangePlaybackMode,
   onChangeMasterVolume,
   onToggleEditMode,
+  onEditHoldHint,
   onOpenSettings,
 }) => {
   const [wallClock, setWallClock] = useState<string>(() => formatWallClock(new Date()));
   const [previousVolume, setPreviousVolume] = useState<number>(0.9);
+  const [isHoldingEdit, setIsHoldingEdit] = useState(false);
+
+  const editHoldTimerRef = useRef<number | null>(null);
+  const editHoldPointerIdRef = useRef<number | null>(null);
+  const editHoldCompletedRef = useRef(false);
 
   useEffect(() => {
     const tick = () => setWallClock(formatWallClock(new Date()));
@@ -57,6 +71,25 @@ export const MasterTransportBar: React.FC<MasterTransportBarProps> = ({
   const isAllPaused = hasActive && snapshot.playingCount === 0 && snapshot.fadingCount === 0;
   const isFading = snapshot.fadingCount > 0;
   const isMuted = masterVolume <= 0.001;
+  const requiresHoldForEdit = hasActive && !editMode;
+
+  const cancelEditHold = () => {
+    if (editHoldTimerRef.current !== null) {
+      window.clearTimeout(editHoldTimerRef.current);
+      editHoldTimerRef.current = null;
+    }
+    editHoldPointerIdRef.current = null;
+    setIsHoldingEdit(false);
+  };
+
+  useEffect(() => {
+    if (!requiresHoldForEdit) {
+      cancelEditHold();
+    }
+    return () => {
+      cancelEditHold();
+    };
+  }, [requiresHoldForEdit]);
 
   const handleMuteToggle = () => {
     if (isMuted) {
@@ -65,6 +98,56 @@ export const MasterTransportBar: React.FC<MasterTransportBarProps> = ({
       setPreviousVolume(masterVolume);
       onChangeMasterVolume(0);
     }
+  };
+
+  const handleEditPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!requiresHoldForEdit) return;
+    if (!e.isPrimary) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    cancelEditHold();
+    editHoldCompletedRef.current = false;
+    editHoldPointerIdRef.current = e.pointerId;
+    setIsHoldingEdit(true);
+
+    editHoldTimerRef.current = window.setTimeout(() => {
+      editHoldTimerRef.current = null;
+      editHoldPointerIdRef.current = null;
+      editHoldCompletedRef.current = true;
+      setIsHoldingEdit(false);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(20);
+        } catch {
+          // Ignore vibration restrictions
+        }
+      }
+      onToggleEditMode();
+    }, EDIT_HOLD_MS);
+  };
+
+  const handleEditPointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (!requiresHoldForEdit) return;
+    if (editHoldPointerIdRef.current !== e.pointerId) return;
+    const completed = editHoldCompletedRef.current;
+    cancelEditHold();
+    if (!completed) {
+      onEditHoldHint?.();
+    }
+  };
+
+  const handleEditPointerCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (editHoldPointerIdRef.current === e.pointerId) {
+      cancelEditHold();
+    }
+  };
+
+  const handleEditClick = () => {
+    if (requiresHoldForEdit) {
+      // Blocked while audio is playing — requires 1-second hold
+      return;
+    }
+    onToggleEditMode();
   };
 
   return (
@@ -101,16 +184,39 @@ export const MasterTransportBar: React.FC<MasterTransportBarProps> = ({
 
       {/* Compact Studio Transport Strip */}
       <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5 px-3 py-2 bg-[#11131A]">
-        {/* Left: Recessed Digital Elapsed Readout */}
+        {/* Left: Recessed Active Cue + Digital Elapsed Readout */}
         <div
-          className="flex flex-col justify-center bg-[#090A0F] border border-white/10 rounded-xl px-3.5 py-1.5 min-w-[186px] sm:min-w-[206px] shrink-0"
+          className="flex flex-col justify-center bg-[#090A0F] border border-white/10 rounded-xl px-3.5 py-1.5 min-w-[208px] sm:min-w-[248px] max-w-[310px] shrink-0"
           style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.04)' }}
         >
-          <div className="flex items-center justify-between gap-2 text-[10px] font-medium text-zinc-400 leading-none mb-1">
-            <span className="truncate max-w-[136px] text-zinc-300">
-              {primaryCueTitle ?? 'No active cue'}
-            </span>
-            <span className="uppercase tracking-wider text-zinc-500 shrink-0">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-medium leading-none mb-1 min-w-0">
+            {primaryCueTitle ? (
+              <span className="flex items-center gap-1.5 min-w-0 truncate">
+                {primaryCueColor && (
+                  <span
+                    aria-hidden="true"
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: primaryCueColor }}
+                  />
+                )}
+                {primaryCueColumn && (
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 shrink-0">
+                    {primaryCueColumn}
+                  </span>
+                )}
+                {primaryCueColumn && (
+                  <span aria-hidden="true" className="text-zinc-600 shrink-0">
+                    ·
+                  </span>
+                )}
+                <span className="truncate font-semibold text-zinc-100">
+                  {primaryCueTitle}
+                </span>
+              </span>
+            ) : (
+              <span className="truncate text-zinc-500">No active cue</span>
+            )}
+            <span className="text-[10px] uppercase tracking-wider text-zinc-500 shrink-0">
               {isAllPaused ? 'Paused' : isFading ? 'Fading' : 'Elapsed'}
             </span>
           </div>
@@ -228,7 +334,7 @@ export const MasterTransportBar: React.FC<MasterTransportBarProps> = ({
           </div>
         </div>
 
-        {/* Right: Master Volume, Edit Mode Pill, Export / Import Pill */}
+        {/* Right: Master Volume, Hold-Guarded Edit Mode, Settings Gear */}
         <div className="flex items-center gap-2 ml-auto shrink-0">
           {/* Master Volume Fader */}
           <div className="flex items-center gap-1.5 bg-[#090A0F] border border-white/10 rounded-full pr-3.5 pl-1 min-h-[48px]">
@@ -259,15 +365,32 @@ export const MasterTransportBar: React.FC<MasterTransportBarProps> = ({
             </span>
           </div>
 
-          {/* Edit Mode Pill Toggle */}
+          {/* Edit Mode Toggle (Requires 1s Hold While Audio Is Playing) */}
           <button
             type="button"
-            onClick={onToggleEditMode}
+            onClick={handleEditClick}
+            onPointerDown={handleEditPointerDown}
+            onPointerUp={handleEditPointerUp}
+            onPointerCancel={handleEditPointerCancel}
+            onPointerLeave={handleEditPointerCancel}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
             aria-pressed={editMode}
-            className={`min-h-[48px] px-4 rounded-full border font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 whitespace-nowrap shrink-0 touch-manipulation transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
+            title={
+              requiresHoldForEdit
+                ? 'Hold for 1 second to enter Edit Mode while audio is playing'
+                : editMode
+                  ? 'Exit Edit Mode'
+                  : 'Enter Edit Mode'
+            }
+            className={`no-touch-callout select-none relative overflow-hidden min-h-[48px] px-4 rounded-full border font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 whitespace-nowrap shrink-0 touch-manipulation transition-all duration-150 active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${
               editMode
                 ? 'bg-amber-400 border-amber-200/80 text-zinc-950 shadow-[0_0_18px_rgba(245,158,11,0.38)]'
-                : 'bg-[#181B24] border-white/10 text-zinc-100'
+                : requiresHoldForEdit
+                  ? 'bg-[#181B24] border-amber-500/35 text-zinc-200'
+                  : 'bg-[#181B24] border-white/10 text-zinc-100'
             }`}
             style={{
               boxShadow: editMode
@@ -275,29 +398,50 @@ export const MasterTransportBar: React.FC<MasterTransportBarProps> = ({
                 : 'inset 0 1px 0 rgba(255,255,255,0.06)',
             }}
           >
-            {editMode ? (
-              <>
-                <Check className="w-4 h-4 shrink-0 stroke-[2.5]" />
-                <span>Done Editing</span>
-              </>
-            ) : (
-              <>
-                <SlidersHorizontal className="w-4 h-4 shrink-0" />
-                <span>Edit Mode</span>
-              </>
+            {/* 1-Second Hold Progress Fill Sweep */}
+            {requiresHoldForEdit && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-amber-400/35 origin-left"
+                style={{
+                  transform: isHoldingEdit ? 'scaleX(1)' : 'scaleX(0)',
+                  transition: isHoldingEdit
+                    ? `transform ${EDIT_HOLD_MS}ms linear`
+                    : 'transform 120ms ease-out',
+                }}
+              />
             )}
+
+            <span className="relative z-10 flex items-center gap-1.5 select-none">
+              {editMode ? (
+                <>
+                  <Check className="w-4 h-4 shrink-0 stroke-[2.5]" />
+                  <span>Done Editing</span>
+                </>
+              ) : requiresHoldForEdit ? (
+                <>
+                  <Lock className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                  <span>{isHoldingEdit ? 'Hold 1s…' : 'Edit Mode'}</span>
+                </>
+              ) : (
+                <>
+                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                  <span>Edit Mode</span>
+                </>
+              )}
+            </span>
           </button>
 
-          {/* Export / Import & Show Settings Pill */}
+          {/* Settings Gear Button */}
           <button
             type="button"
             onClick={onOpenSettings}
-            aria-label="Export, import, and show settings"
-            className="min-h-[48px] px-3.5 rounded-full bg-[#181B24] border border-white/10 text-zinc-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 touch-manipulation transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+            aria-label="Show settings, pad style, and backup"
+            title="Show Settings"
+            className="min-w-[48px] min-h-[48px] px-3 rounded-full bg-[#181B24] border border-white/10 text-zinc-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 touch-manipulation transition-transform active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
             style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06)' }}
           >
-            <ArrowLeftRight className="w-4 h-4 text-zinc-400 shrink-0" />
-            <span className="hidden sm:inline">Export / Import</span>
+            <Settings className="w-5 h-5 text-zinc-300 shrink-0" />
           </button>
         </div>
       </div>

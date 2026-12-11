@@ -1,16 +1,18 @@
 import React, { useEffect, useRef } from 'react';
-import { ArrowDown, ArrowUp, Pencil, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Pencil, Trash2 } from 'lucide-react';
 import {
   ColumnTheme,
   CuePad,
+  PadStyle,
   VoiceSnapshot,
   getCuePlaybackParams,
 } from '../types/show';
-import { formatPadDuration } from '../utils/timeFormat';
+import { formatPadDuration, formatPadRemaining } from '../utils/timeFormat';
 
 interface CuePadButtonProps {
   cue: CuePad;
   theme: ColumnTheme;
+  padStyle: PadStyle;
   voice?: VoiceSnapshot;
   isQueuedNext?: boolean;
   editMode: boolean;
@@ -30,6 +32,7 @@ const MOVE_CANCEL_PX = 10;
 export const CuePadButton: React.FC<CuePadButtonProps> = ({
   cue,
   theme,
+  padStyle,
   voice,
   isQueuedNext = false,
   editMode,
@@ -68,9 +71,11 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
   const isPaused = voice?.state === 'paused';
   const isFading = voice?.state === 'fading';
   const isActive = Boolean(voice);
+  const isDarkStyle = padStyle === 'dark';
 
   const elapsed = voice ? voice.elapsed : 0;
   const total = voice ? voice.duration : playbackParams.trimmedDuration;
+  const remaining = Math.max(0, total - elapsed);
   const progress = voice ? voice.progress : 0;
 
   const isTrimmed =
@@ -79,16 +84,19 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
   const volumePercent = Math.round(playbackParams.volume * 100);
   const hasCustomVolume = volumePercent !== 100;
 
-  let statusLabel = cue.played ? 'Played' : 'Ready';
-  if (isPlaying) statusLabel = 'Playing';
-  else if (isFading) statusLabel = 'Fading';
-  else if (isPaused) statusLabel = 'Paused';
+  const activeBadgeLabel = isFading ? 'FADING' : isPaused ? 'PAUSED' : 'ON AIR';
 
-  const backgroundColor = isActive
-    ? theme.padActiveBg
-    : cue.played
-      ? theme.padPlayedBg
-      : theme.padBg;
+  const backgroundColor = isDarkStyle
+    ? isActive
+      ? '#1b202d'
+      : cue.played
+        ? '#12151d'
+        : '#181c26'
+    : isActive
+      ? theme.padActiveBg
+      : cue.played
+        ? theme.padPlayedBg
+        : theme.padBg;
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -146,10 +154,22 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
         onPointerUp={handleEditPointerEnd}
         onPointerCancel={handleEditPointerEnd}
         onContextMenu={handleContextMenu}
-        className="no-touch-callout relative flex flex-col justify-between p-2.5 border-b-2 border-[#0a0c10] text-white select-none touch-manipulation"
+        className={`no-touch-callout relative flex flex-col justify-between p-2.5 text-white select-none touch-manipulation overflow-hidden ${
+          isDarkStyle
+            ? 'rounded-xl border border-white/10'
+            : 'border-b-2 border-[#0a0c10]'
+        }`}
         style={{ backgroundColor }}
       >
-        <div className="flex items-start justify-between gap-2 mb-2 select-none">
+        {isDarkStyle && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-0 w-1"
+            style={{ backgroundColor: theme.accent }}
+          />
+        )}
+
+        <div className={`flex items-start justify-between gap-2 mb-2 select-none ${isDarkStyle ? 'pl-1.5' : ''}`}>
           <div className="min-w-0 flex-1 select-none">
             <div className="font-bold text-[15px] leading-snug line-clamp-2 pad-text-shadow select-none">
               {cue.title}
@@ -175,7 +195,7 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
         </div>
 
         {/* Explicit Touch-Friendly Edit Controls (no hover dependency) */}
-        <div className="grid grid-cols-4 gap-1.5 pt-1 border-t border-black/20">
+        <div className={`grid grid-cols-4 gap-1.5 pt-1 border-t border-black/25 ${isDarkStyle ? 'pl-1.5' : ''}`}>
           <button
             type="button"
             onClick={() => onMoveUp(cue.id)}
@@ -219,6 +239,20 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
     );
   }
 
+  // Compute luminous active box-shadow for rapid stage visibility
+  let padBoxShadow: string | undefined;
+  if (isActive) {
+    padBoxShadow = isDarkStyle
+      ? `inset 0 0 0 2px ${theme.accent}, inset 0 0 24px ${theme.tintBg}, 0 0 18px ${theme.glow}`
+      : `inset 0 0 0 2.5px #ffffff, inset 0 0 22px rgba(255, 255, 255, 0.28), 0 0 16px ${theme.glow}`;
+  } else if (isQueuedNext) {
+    padBoxShadow = isDarkStyle
+      ? `inset 0 0 0 1.5px ${theme.accent}`
+      : 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.72)';
+  } else if (isDarkStyle) {
+    padBoxShadow = 'inset 0 1px 0 rgba(255, 255, 255, 0.06)';
+  }
+
   // LIVE MODE: Zero long-press timers — instant trigger on pointerdown
   return (
     <button
@@ -235,42 +269,79 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
           onTrigger(cue.id);
         }
       }}
-      className={`no-touch-callout select-none touch-manipulation group relative w-full min-h-[86px] sm:min-h-[92px] px-3 py-2.5 text-left flex flex-col justify-between overflow-hidden border-b-2 border-[#0a0c10] transition-transform duration-100 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-white ${
-        cue.played && !isActive ? 'text-white/75' : 'text-white'
-      }`}
+      className={`no-touch-callout select-none touch-manipulation group relative w-full min-h-[86px] sm:min-h-[92px] px-3 py-2.5 text-left flex flex-col justify-between overflow-hidden transition-transform duration-100 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-white ${
+        isDarkStyle
+          ? 'rounded-xl border border-white/10'
+          : 'border-b-2 border-[#0a0c10]'
+      } ${
+        isActive ? 'z-10' : ''
+      } ${cue.played && !isActive ? 'text-white/75' : 'text-white'}`}
       style={{
         backgroundColor,
-        boxShadow: isActive
-          ? `inset 0 0 0 2px ${theme.activeRing}`
-          : isQueuedNext
-            ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.55)'
-            : undefined,
+        boxShadow: padBoxShadow,
       }}
     >
+      {/* Left Accent Stripe in Dark Pad Style */}
+      {isDarkStyle && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-y-0 left-0 w-1 transition-opacity ${
+            cue.played && !isActive ? 'opacity-45' : 'opacity-100'
+          }`}
+          style={{ backgroundColor: theme.accent }}
+        />
+      )}
+
       {/* Subtle Top Bevel Highlight */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-white/20"
+        className={`pointer-events-none absolute inset-x-0 top-0 h-px ${
+          isDarkStyle ? 'bg-white/10' : 'bg-white/18'
+        }`}
       />
 
-      {/* Real-Time Progress Fill Overlay (compositor-only transform) */}
+      {/* Ambient Tint in Dark Pad Mode When Active */}
+      {isActive && isDarkStyle && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{ backgroundColor: theme.tintBg }}
+        />
+      )}
+
+      {/* Real-Time Left-to-Right Progress Sweep (compositor-only transform) */}
       {isActive && (
         <>
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-white/20 origin-left will-change-transform"
-            style={{ transform: `scaleX(${progress})` }}
+            className="pointer-events-none absolute inset-0 origin-left will-change-transform"
+            style={{
+              backgroundColor: isDarkStyle
+                ? theme.progressFill
+                : 'rgba(255, 255, 255, 0.22)',
+              transform: `scaleX(${progress})`,
+            }}
           />
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/85 origin-left will-change-transform"
-            style={{ transform: `scaleX(${progress})` }}
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5 origin-left will-change-transform"
+            style={{
+              backgroundColor: isDarkStyle ? theme.accent : '#ffffff',
+              boxShadow: isDarkStyle
+                ? `0 0 12px ${theme.glow}`
+                : '0 0 12px rgba(255, 255, 255, 0.9)',
+              transform: `scaleX(${progress})`,
+            }}
           />
         </>
       )}
 
-      {/* Top Row: Track Title (Bold, Top-Left) + Queued NEXT Indicator */}
-      <span className="relative z-10 flex items-start justify-between gap-2 w-full select-none">
+      {/* Top Row: Track Title (Bold, Top-Left) + Queued NEXT Badge */}
+      <span
+        className={`relative z-10 flex items-start justify-between gap-2 w-full select-none ${
+          isDarkStyle ? 'pl-1.5' : ''
+        }`}
+      >
         <span className="font-bold text-[15px] sm:text-base leading-snug tracking-[0.005em] line-clamp-2 pad-text-shadow select-none">
           {cue.title}
         </span>
@@ -278,29 +349,61 @@ export const CuePadButton: React.FC<CuePadButtonProps> = ({
         {isQueuedNext && !isActive && (
           <span
             aria-label="Queued next track"
-            className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded bg-black/45 border border-white/35 text-[10px] font-bold tracking-wider text-white whitespace-nowrap leading-none select-none"
+            className="shrink-0 mt-0.5 px-1.5 py-0.5 rounded bg-black/50 border border-white/45 text-[10px] font-bold tracking-wider text-white whitespace-nowrap leading-none select-none"
           >
             NEXT ↓
           </span>
         )}
       </span>
 
-      {/* Bottom Metadata Row: Status (bottom-left) + Elapsed/Total (bottom-right) */}
-      <span className="relative z-10 flex items-baseline justify-between gap-2 pt-2 w-full select-none">
-        <span
-          className={`text-xs font-semibold tracking-wide pad-text-shadow select-none ${
-            isActive
-              ? 'text-white'
-              : cue.played
-                ? 'text-white/65'
-                : 'text-white/85'
-          }`}
-        >
-          {statusLabel}
+      {/* Bottom Metadata Row: Clean Telemetry (Active Indicator or Played Checkmark + Duration / Countdown) */}
+      <span
+        className={`relative z-10 flex items-center justify-between gap-2 pt-2 w-full select-none ${
+          isDarkStyle ? 'pl-1.5' : ''
+        }`}
+      >
+        <span className="flex items-center gap-1.5 min-w-0 select-none">
+          {isActive ? (
+            <span
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-extrabold tracking-wider leading-none select-none shadow-sm ${
+                isPaused
+                  ? 'bg-amber-300 text-zinc-950'
+                  : isFading
+                    ? 'bg-white/90 text-zinc-950'
+                    : 'bg-white text-zinc-950'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`w-1.5 h-1.5 rounded-full ${
+                  isPlaying
+                    ? 'bg-emerald-600 animate-pulse'
+                    : isFading
+                      ? 'bg-amber-600 animate-pulse'
+                      : 'bg-zinc-900'
+                }`}
+              />
+              <span>{activeBadgeLabel}</span>
+            </span>
+          ) : cue.played ? (
+            <span
+              aria-label="Played this session"
+              title="Played this session"
+              className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-black/30 border border-white/25 text-white/85 select-none"
+            >
+              <Check className="w-2.5 h-2.5 stroke-[3]" />
+            </span>
+          ) : null}
         </span>
 
-        <span className="font-mono-tabular text-xs font-semibold text-white/95 pad-text-shadow whitespace-nowrap shrink-0 select-none">
-          {formatPadDuration(elapsed)} / {formatPadDuration(total)}
+        <span
+          className={`font-mono-tabular whitespace-nowrap shrink-0 select-none ${
+            isActive
+              ? 'text-sm font-bold text-white pad-text-shadow'
+              : 'text-xs font-semibold text-white/85 pad-text-shadow'
+          }`}
+        >
+          {isActive ? formatPadRemaining(remaining) : formatPadDuration(total)}
         </span>
       </span>
     </button>

@@ -7,13 +7,15 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { SecondTouchAction, ShowConfig } from '../types/show';
+import { PadStyle, SecondTouchAction, ShowConfig } from '../types/show';
 import { formatFileSize } from '../utils/timeFormat';
 
 interface SettingsModalProps {
   config: ShowConfig;
+  padStyle: PadStyle;
   isBusy: boolean;
   onUpdateShowName: (name: string) => void;
+  onUpdatePadStyle: (style: PadStyle) => void;
   onUpdateSecondTouch: (action: SecondTouchAction) => void;
   onResetAllPlayed: () => void;
   onGenerateDemoJingles: () => void;
@@ -25,8 +27,10 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   config,
+  padStyle,
   isBusy,
   onUpdateShowName,
+  onUpdatePadStyle,
   onUpdateSecondTouch,
   onResetAllPlayed,
   onGenerateDemoJingles,
@@ -126,6 +130,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </div>
 
+          {/* Pad Visual Style */}
+          <div>
+            <span className="block text-xs font-semibold text-zinc-300 mb-2">
+              Pad Style
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'colored', label: 'Colored', hint: 'Full-bleed columns' },
+                  { id: 'dark', label: 'Dark', hint: 'Dark accent cards' },
+                ] as const
+              ).map((option) => {
+                const active = padStyle === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onUpdatePadStyle(option.id)}
+                    className={`min-h-[52px] px-3 py-2 rounded-lg border text-left transition-colors ${
+                      active
+                        ? 'bg-amber-500 border-amber-300 text-zinc-950'
+                        : 'bg-[#1f2433] border-white/10 text-zinc-200 active:bg-[#2a3145]'
+                    }`}
+                  >
+                    <div className="text-sm font-bold leading-tight">{option.label}</div>
+                    <div
+                      className={`text-[11px] mt-0.5 ${
+                        active ? 'text-zinc-900/80 font-medium' : 'text-zinc-400'
+                      }`}
+                    >
+                      {option.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* 2nd Touch Behavior */}
           <div>
             <span className="block text-xs font-semibold text-zinc-300 mb-2">
@@ -210,7 +253,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               <span className="flex items-center gap-2.5">
                 <RotateCcw className="w-4 h-4 shrink-0 text-zinc-300" />
-                <span>Reset All Played States to Ready</span>
+                <span>Reset Played</span>
               </span>
               <span className="font-mono-tabular text-xs text-zinc-400">
                 {playedCount} played

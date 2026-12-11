@@ -23,8 +23,10 @@ import {
 } from './storage/ShowDatabase';
 import {
   BoardColumn,
+  COLUMN_THEMES,
   ColumnColorId,
   CuePad,
+  PadStyle,
   PlaybackMode,
   PlaybackSnapshot,
   SecondTouchAction,
@@ -79,6 +81,14 @@ export default function App() {
       return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {};
     } catch {
       return {};
+    }
+  });
+  const [padStyle, setPadStyle] = useState<PadStyle>(() => {
+    try {
+      const saved = window.localStorage.getItem('jingledeck_padStyle');
+      return saved === 'dark' ? 'dark' : 'colored';
+    } catch {
+      return 'colored';
     }
   });
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -307,8 +317,16 @@ export default function App() {
     return queued;
   }, [config.columns, cuesByColumn, snapshot.voices, isColumnAutoNextEnabled]);
 
-  const primaryCueTitle = snapshot.primaryCueId
-    ? (cueById.get(snapshot.primaryCueId)?.title ?? null)
+  const primaryCue = snapshot.primaryCueId
+    ? (cueById.get(snapshot.primaryCueId) ?? null)
+    : null;
+  const primaryCueTitle = primaryCue?.title ?? null;
+  const primaryColumnObj = primaryCue
+    ? (config.columns.find((col) => col.id === primaryCue.columnId) ?? null)
+    : null;
+  const primaryCueColumn = primaryColumnObj?.title ?? null;
+  const primaryCueColor = primaryColumnObj
+    ? (COLUMN_THEMES[primaryColumnObj.color]?.swatch ?? null)
     : null;
 
   // Audio Transport Actions (synchronous zero-latency hot path when pre-decoded)
@@ -695,6 +713,19 @@ export default function App() {
     [persistConfig]
   );
 
+  const handleUpdatePadStyle = useCallback((style: PadStyle) => {
+    setPadStyle(style);
+    try {
+      window.localStorage.setItem('jingledeck_padStyle', style);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
+
+  const handleEditHoldHint = useCallback(() => {
+    showToast('Hold Edit Mode for 1 second while audio is playing.');
+  }, [showToast]);
+
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#0a0c10] text-zinc-100">
       {/* Top Master Transport Bar */}
@@ -702,6 +733,8 @@ export default function App() {
         showName={config.showName}
         snapshot={snapshot}
         primaryCueTitle={primaryCueTitle}
+        primaryCueColumn={primaryCueColumn}
+        primaryCueColor={primaryCueColor}
         playbackMode={config.playbackMode}
         masterVolume={config.masterVolume}
         editMode={editMode}
@@ -711,6 +744,7 @@ export default function App() {
         onChangePlaybackMode={handleChangePlaybackMode}
         onChangeMasterVolume={handleChangeMasterVolume}
         onToggleEditMode={() => setEditMode((prev) => !prev)}
+        onEditHoldHint={handleEditHoldHint}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
@@ -773,13 +807,13 @@ export default function App() {
         </div>
       )}
 
-      {/* Multi-Column Tactile Cue Grid */}
+      {/* Multi-Column Tactile Cue Grid (bottom safe-area buffer prevents accidental home-bar swipes) */}
       <main
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
         }}
-        className="no-touch-callout select-none flex-1 min-h-0 flex overflow-x-auto overflow-y-hidden cartwall-scroll bg-[#0a0c10]"
+        className="no-touch-callout select-none flex-1 min-h-0 flex overflow-x-auto overflow-y-hidden cartwall-scroll bg-[#0a0c10] pb-[calc(14px+env(safe-area-inset-bottom))]"
       >
         {config.columns.map((column, index) => (
           <CueColumn
@@ -787,6 +821,7 @@ export default function App() {
             column={column}
             cues={cuesByColumn[column.id] ?? []}
             voices={snapshot.voices}
+            padStyle={padStyle}
             autoNextEnabled={isColumnAutoNextEnabled(column.id)}
             queuedNextCueIds={queuedNextCueIds}
             editMode={editMode}
@@ -839,8 +874,10 @@ export default function App() {
       {settingsOpen && (
         <SettingsModal
           config={config}
+          padStyle={padStyle}
           isBusy={isBusy}
           onUpdateShowName={handleUpdateShowName}
+          onUpdatePadStyle={handleUpdatePadStyle}
           onUpdateSecondTouch={handleUpdateSecondTouch}
           onResetAllPlayed={handleResetAllPlayed}
           onGenerateDemoJingles={handleGenerateDemoJingles}
