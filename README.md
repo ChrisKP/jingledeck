@@ -21,7 +21,7 @@ JingleDeck draait direct in Safari, Chrome, Edge of Brave en installeer je op je
    * **iPad (Safari):** Tik op het **Deel-icoon** → **Zet op beginscherm**.
    * **Android (Chrome / Brave):** Tik rechtsboven op het menu (`⋮`) → **App installeren**.
    * **Desktop (Chrome / Edge):** Klik rechts in de adresbalk op het **Installeren**-icoon.
-4. Open **Cartwall** vanaf je beginscherm of bureaublad. Eenmaal geïnstalleerd kun je de **Vliegtuigmodus** aanzetten—de app en al je geladen audiobestanden blijven lokaal op je apparaat bewaard.
+4. Open **JingleDeck** vanaf je beginscherm of bureaublad. Eenmaal geïnstalleerd kun je de **Vliegtuigmodus** aanzetten—de app en al je geladen audiobestanden blijven lokaal op je apparaat bewaard.
 
 ### Audio importeren vanuit Google Drive (iPad & Android)
 
@@ -93,7 +93,7 @@ JingleDeck runs directly in Safari, Chrome, Edge, or Brave and installs onto you
    * **iPad (Safari):** Tap the **Share** icon → **Add to Home Screen**.
    * **Android (Chrome / Brave):** Tap the `⋮` menu in the top right → **Install app**.
    * **Desktop (Chrome / Edge):** Click the **Install** icon in the right side of the address bar.
-4. Launch **Cartwall** from your home screen or desktop. Once installed, you can turn on **Airplane Mode**—the app and all your loaded audio files stay stored locally on your device.
+4. Launch **JingleDeck** from your home screen or desktop. Once installed, you can turn on **Airplane Mode**—the app and all your loaded audio files stay stored locally on your device.
 
 ### Importing Audio from Google Drive (iPad & Android)
 
